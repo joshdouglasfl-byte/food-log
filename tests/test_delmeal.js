@@ -23,6 +23,8 @@ function boot(person) {
     foods: FOODS.map(f => ({ id: f[0], name: f[1], brand: '', unit: 'Each', per: 1, cal: f[2], pro: 1, fib: 1, carb: 1, fat: 1, barcode: '', est: false })),
     meals: [], log, exercise: [], days: [], body: [{ date: D(-2), weight: 210, fatPct: 25, fatLb: 52 }], plan: [], serverTime: new Date().toISOString() };
 }
+// today: Breakfast L1 planned (+ an old row with no EntryID); Lunch L2, L3 planned, L4 eaten; Dinner all eaten
+const PLANNED = { L1: true, L2: true, L3: true, L4: false, L5: false, L6: false, L10: false };
 let fails = 0; const check = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
@@ -41,6 +43,7 @@ async function page(person) {
     const b = JSON.parse(opt.body || '{}');
     if (b.action === 'bootstrap') return ok(boot(person));
     calls.push(b);
+    if (b.action === 'read' && b.tab === 'Log') return ok({ ok: true, rows: Object.entries(PLANNED).map(([EntryID, p]) => ({ EntryID, Planned: p ? 'Yes' : 'No' })) });
     return ok({ ok: true, rows: [] });
   };
   w.eval(fs.readFileSync(path.join(REPO, 'config.js'), 'utf8'));
@@ -56,49 +59,51 @@ const stored = w => JSON.parse(w.localStorage.getItem(Object.keys(w.localStorage
   for (const person of ['Josh', 'Michelle']) {
     const { w, d, calls, errs } = await page(person), T = `${person}`;
     check(!!d.querySelector('nav.tabs'), `${T}: app loaded`);
-    // button sits next to Add food, only on meals that have items
-    for (const slot of ['Breakfast', 'Lunch', 'Dinner']) {
+    // button sits next to Add food, only on meals that have planned items
+    for (const slot of ['Breakfast', 'Lunch']) {
       const btns = slotCard(d, slot).querySelector('.meal-btns');
       check(btns && btns.children[0].matches('[data-addslot]') && btns.children[1] && btns.children[1].matches(`[data-delmeal="${slot}"]`) && btns.children[1].textContent === 'Delete meal', `${T}: ${slot} has Delete meal right after Add food`);
     }
+    check(!slotCard(d, 'Dinner').querySelector('[data-delmeal]'), `${T}: all-eaten Dinner has no Delete meal`);
     check(!slotCard(d, 'Snacks').querySelector('[data-delmeal]'), `${T}: empty Snacks has no Delete meal`);
     // Cancel does nothing
     slotCard(d, 'Lunch').querySelector('[data-delmeal]').click(); await wait(50);
-    const sheet = d.querySelector('#overlay .sheet');
-    check(sheet && sheet.textContent.includes('This will delete the entire meal. Are you sure?'), `${T}: pop-up asks "This will delete the entire meal. Are you sure?"`);
-    check(sheet && /3 items · 605 cal · Lunch · Today/.test(sheet.textContent), `${T}: pop-up says 3 items, 605 cal (${sheet && sheet.querySelector('.sub').textContent})`);
+    let sheet = d.querySelector('#overlay .sheet');
+    check(sheet && sheet.querySelector('.ask').textContent === "This will delete the 2 planned items in this meal. The 1 item you've marked as eaten will stay. Are you sure?", `${T}: pop-up explains eaten item stays (${sheet && sheet.querySelector('.ask').textContent})`);
+    check(sheet && /2 planned items · 445 cal · Lunch · Today/.test(sheet.textContent), `${T}: pop-up says 2 planned items, 445 cal`);
     d.querySelector('[data-m="close"].btn').click(); await wait(50);
     check(!d.querySelector('#overlay'), `${T}: Cancel closes the pop-up`);
     check(names(d, 'Lunch').length === 3 && !calls.some(c => c.action === 'deleteLog'), `${T}: Cancel deleted nothing`);
-    // Yes deletes the whole meal, only that meal and day
+    // Yes deletes only the planned items of that meal and day
     const before = stored(w).length;
     slotCard(d, 'Lunch').querySelector('[data-delmeal]').click(); await wait(50);
     d.querySelector('[data-m="delmealgo"]').click(); await wait(300);
-    check(names(d, 'Lunch').length === 0, `${T}: Lunch is empty after Yes`);
-    check(!slotCard(d, 'Lunch').querySelector('[data-delmeal]'), `${T}: Delete meal hides once the meal is empty`);
+    check(names(d, 'Lunch').join() === 'Chips', `${T}: eaten Chips stays in Lunch (${names(d, 'Lunch')})`);
+    check(!slotCard(d, 'Lunch').querySelector('[data-delmeal]'), `${T}: Delete meal hides once only eaten items are left`);
     const dels = calls.filter(c => c.action === 'deleteLog').map(c => c.id).sort();
-    check(JSON.stringify(dels) === JSON.stringify(['L2', 'L3', 'L4']), `${T}: deleteLog sent for exactly L2, L3, L4 (${dels})`);
+    check(JSON.stringify(dels) === JSON.stringify(['L2', 'L3']), `${T}: deleteLog sent for exactly L2, L3 (${dels})`);
     check(calls.filter(c => c.action === 'deleteLog').every(c => c.person === person), `${T}: deletes carry ${person}'s page`);
     const left = stored(w);
-    check(left.length === before - 3 && ['L1', 'L5', 'L6', 'L7', 'L8', 'L9', 'L10'].every(id => left.some(l => l.id === id)), `${T}: other meals and days untouched`);
-    check(names(d, 'Dinner').length === 2 && names(d, 'Breakfast').length === 2, `${T}: Dinner and Breakfast still showing`);
-    check(d.querySelector('#toast') && /Deleted Lunch \(3 items\)/.test(d.querySelector('#toast').textContent), `${T}: toast confirms with Undo`);
-    // Undo puts the items back
+    check(left.length === before - 2 && ['L1', 'L4', 'L5', 'L6', 'L7', 'L8', 'L9', 'L10'].every(id => left.some(l => l.id === id)), `${T}: eaten items, other meals and days untouched`);
+    check(d.querySelector('#toast') && /Deleted 2 planned items from Lunch/.test(d.querySelector('#toast').textContent), `${T}: toast confirms with Undo`);
+    // Undo puts them back as planned
+    const nUpd = calls.length;
     d.querySelector('#toast .toast-btn').click(); await wait(300);
-    check(names(d, 'Lunch').sort().join() === 'Apple,Chips,Turkey Sandwich', `${T}: Undo restores the 3 items (${names(d, 'Lunch')})`);
+    check(names(d, 'Lunch').sort().join() === 'Apple,Chips,Turkey Sandwich', `${T}: Undo restores the 2 items (${names(d, 'Lunch')})`);
     const add = calls.filter(c => c.action === 'addLog').pop();
-    check(add && add.entries.length === 3 && add.entries.every(x => x.meal === 'Lunch' && x.date === D(0)), `${T}: Undo re-adds them to today's Lunch`);
-    // a legacy row with no EntryID stays and the pop-up says so
+    check(add && add.entries.length === 2 && add.entries.every(x => x.meal === 'Lunch' && x.date === D(0)), `${T}: Undo re-adds them to today's Lunch`);
+    check(calls.slice(nUpd).filter(c => c.action === 'update' && c.values && c.values.Planned === 'Yes').length === 2, `${T}: Undo marks them planned again`);
+    // a meal whose only planned item sits beside an old row with no EntryID: the old row stays
     slotCard(d, 'Breakfast').querySelector('[data-delmeal]').click(); await wait(50);
-    check(/1 older item from Lose It! can't be deleted here/.test(d.querySelector('#overlay .sheet').textContent), `${T}: pop-up notes the older item that stays`);
     d.querySelector('[data-m="delmealgo"]').click(); await wait(300);
-    check(names(d, 'Breakfast').join() === 'Apple', `${T}: only the deletable Breakfast item went`);
-    // a future planned meal
+    check(names(d, 'Breakfast').join() === 'Apple', `${T}: only the planned Breakfast item went`);
+    // a future planned meal: everything is planned, so the original wording
     d.querySelector('[data-act="next"]').click(); await wait(100);
     check(names(d, 'Dinner').length === 2, `${T}: tomorrow's planned Dinner shows 2 items`);
     const n0 = calls.filter(c => c.action === 'deleteLog').length;
     slotCard(d, 'Dinner').querySelector('[data-delmeal]').click(); await wait(50);
-    check(/Tomorrow|Sun|Mon|Tue|Wed|Thu|Fri|Sat/.test(d.querySelector('#overlay .sheet .sub').textContent), `${T}: pop-up names tomorrow (${d.querySelector('#overlay .sheet .sub').textContent})`);
+    check(d.querySelector('#overlay .ask').textContent === 'This will delete the entire meal. Are you sure?', `${T}: all-planned meal keeps "This will delete the entire meal. Are you sure?"`);
+    check(/Tomorrow/.test(d.querySelector('#overlay .sheet .sub').textContent), `${T}: pop-up names tomorrow`);
     d.querySelector('[data-m="delmealgo"]').click(); await wait(300);
     const dels2 = calls.filter(c => c.action === 'deleteLog').slice(n0).map(c => c.id).sort();
     check(JSON.stringify(dels2) === '["L7","L8"]', `${T}: tomorrow's Dinner L7, L8 deleted (${dels2})`);

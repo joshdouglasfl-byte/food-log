@@ -2,9 +2,9 @@
  "entries": [
   {
    "date": "2026-11-28",
-   "version": "20261128172655",
+   "version": "20261128175442",
    "items": [
-    "New Delete meal button next to + Add food: clears every item in that meal for that day after you confirm (Undo brings it back)"
+    "New Delete meal button next to + Add food: clears the planned items in that meal for that day after you confirm (Undo brings them back). Anything you've marked as eaten stays, and the button only shows when a meal has planned items"
    ]
   },
   {

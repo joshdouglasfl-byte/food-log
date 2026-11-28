@@ -540,7 +540,7 @@
           ${l.id ? `<button class="swipe-del" data-swdel="${esc(entryKey(l))}">Delete</button>` : ''}
           ${state.date <= today() && (isPlanned(l) || l.id) ? `<button class="ate-btn ${isPlanned(l) ? '' : 'on'}" data-ate="${esc(entryKey(l))}" aria-label="${isPlanned(l) ? 'Ate it' : 'Eaten, tap to move back to planned'}">✓</button>` : ''}</div>`).join('')}
         ${state.date <= today() && items.filter(isPlanned).length > 1 ? `<button class="add-line" data-confirm="${slot}">✓ Ate all ${items.filter(isPlanned).length} planned items</button>` : ''}
-        <div class="meal-actions"><div class="meal-btns"><button class="add-line" data-addslot="${slot}">+ Add food</button>${items.some(l => l.id) ? `<button class="del-line" data-delmeal="${slot}">Delete meal</button>` : ''}</div>${items.length > 1 ? (savedMealFor(items) ? `<span class="saved-meal">⭐ Saved as ${esc(savedMealFor(items).name)}</span>` : `<button class="link-btn" data-savemeal="${slot}">⭐ Save as meal</button>`) : ''}</div></section>`;
+        <div class="meal-actions"><div class="meal-btns"><button class="add-line" data-addslot="${slot}">+ Add food</button>${items.some(l => l.id && isPlanned(l)) ? `<button class="del-line" data-delmeal="${slot}">Delete meal</button>` : ''}</div>${items.length > 1 ? (savedMealFor(items) ? `<span class="saved-meal">⭐ Saved as ${esc(savedMealFor(items).name)}</span>` : `<button class="link-btn" data-savemeal="${slot}">⭐ Save as meal</button>`) : ''}</div></section>`;
     }
     // hidden-slot entries (e.g. old Early Snacks) still show so totals make sense
     const hidden = x.log.filter(l => !visibleSlots().includes(l.meal));
@@ -1238,26 +1238,29 @@
       ${list.map((x, i) => { const r = exRate(x.name); return `<button class="pick" data-xpick="${i}"><div class="nm"><div>${esc(x.name)}</div><small>${x.last ? 'last ' + esc(dayLabel(x.last)) : 'not logged yet'}</small></div><div class="cal" style="font-size:.85rem;color:var(--muted)">${r ? (+r.rate.toFixed(1)) + '/min' : ''}</div></button>`; }).join('')
       || (q ? '' : '<div class="empty">No activities yet.</div>')}</div>`;
   }
-  // Delete meal: asks first, then removes every item in that meal on that day (planned or eaten)
+  // Delete meal: asks first, then removes the meal's planned items on that day. Items marked as eaten always stay.
   const mealItems = (date, slot) => (I().logByDate.get(date) || []).filter(l => l.meal === slot);
+  const mealPlanned = (date, slot) => mealItems(date, slot).filter(l => l.id && isPlanned(l));
   function delMealSheet(m) {
-    const items = mealItems(m.date, m.slot), del = items.filter(l => l.id), keep = items.length - del.length;
-    const cal = del.reduce((a, l) => a + (l.cal || 0), 0);
+    const items = mealItems(m.date, m.slot), del = mealPlanned(m.date, m.slot), keep = items.length - del.length;
+    const cal = del.reduce((a, l) => a + (l.cal || 0), 0), s = n => n === 1 ? '' : 's';
+    const ask = !del.length ? 'Everything in this meal is marked as eaten, so nothing will be deleted.'
+      : keep ? `This will delete the ${del.length} planned item${s(del.length)} in this meal. The ${keep} item${s(keep)} you've marked as eaten will stay. Are you sure?`
+      : 'This will delete the entire meal. Are you sure?';
     return head(`Delete ${m.slot}?`) + `<div class="sheet-body">
-      <div class="ask">This will delete the entire meal. Are you sure?</div>
-      <div class="sub">${del.length} item${del.length === 1 ? '' : 's'} · ${fmt(cal)} cal · ${esc(m.slot)} · ${esc(dayLabel(m.date))}</div>
-      ${keep ? `<div class="sub">${keep} older item${keep === 1 ? '' : 's'} from Lose It! can't be deleted here and will stay.</div>` : ''}
+      <div class="ask">${ask}</div>
+      ${del.length ? `<div class="sub">${del.length} planned item${s(del.length)} · ${fmt(cal)} cal · ${esc(m.slot)} · ${esc(dayLabel(m.date))}</div>` : ''}
       <div class="row-btns"><button class="btn ghost" data-m="close">Cancel</button><button class="btn del" data-m="delmealgo" ${del.length ? '' : 'disabled'}>Yes, delete</button></div></div>`;
   }
   function deleteMeal(date, slot) {
-    const gone = mealItems(date, slot).filter(l => l.id); if (!gone.length) return;
-    const planned = gone.map(isPlanned), set = new Set(gone);
+    const gone = mealPlanned(date, slot); if (!gone.length) return;
+    const set = new Set(gone);
     state.data.log = state.data.log.filter(x => !set.has(x)); persist();
     gone.forEach(l => enqueue('deleteLog', { id: l.id })); render();
-    toast(`Deleted ${slot} (${gone.length} item${gone.length === 1 ? '' : 's'})`, 'Undo', () => {
+    toast(`Deleted ${gone.length} planned item${gone.length === 1 ? '' : 's'} from ${slot}`, 'Undo', () => {
       const copies = gone.map(l => { const c = { ...l }; delete c.id; return c; });
       addEntries(copies, date, true);
-      if (date <= today()) copies.forEach((c, i) => { if (planned[i]) markPlanned(c, true); });
+      if (date <= today()) copies.forEach(c => markPlanned(c, true));
       render();
     });
   }
