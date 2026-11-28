@@ -1,6 +1,13 @@
 {
  "entries": [
   {
+   "date": "2026-11-28",
+   "version": "20261128172655",
+   "items": [
+    "New Delete meal button next to + Add food: clears every item in that meal for that day after you confirm (Undo brings it back)"
+   ]
+  },
+  {
    "date": "2026-11-26",
    "version": "20261126174607",
    "items": [

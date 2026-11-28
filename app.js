@@ -540,7 +540,7 @@
           ${l.id ? `<button class="swipe-del" data-swdel="${esc(entryKey(l))}">Delete</button>` : ''}
           ${state.date <= today() && (isPlanned(l) || l.id) ? `<button class="ate-btn ${isPlanned(l) ? '' : 'on'}" data-ate="${esc(entryKey(l))}" aria-label="${isPlanned(l) ? 'Ate it' : 'Eaten, tap to move back to planned'}">✓</button>` : ''}</div>`).join('')}
         ${state.date <= today() && items.filter(isPlanned).length > 1 ? `<button class="add-line" data-confirm="${slot}">✓ Ate all ${items.filter(isPlanned).length} planned items</button>` : ''}
-        <div class="meal-actions"><button class="add-line" data-addslot="${slot}">+ Add food</button>${items.length > 1 ? (savedMealFor(items) ? `<span class="saved-meal">⭐ Saved as ${esc(savedMealFor(items).name)}</span>` : `<button class="link-btn" data-savemeal="${slot}">⭐ Save as meal</button>`) : ''}</div></section>`;
+        <div class="meal-actions"><div class="meal-btns"><button class="add-line" data-addslot="${slot}">+ Add food</button>${items.some(l => l.id) ? `<button class="del-line" data-delmeal="${slot}">Delete meal</button>` : ''}</div>${items.length > 1 ? (savedMealFor(items) ? `<span class="saved-meal">⭐ Saved as ${esc(savedMealFor(items).name)}</span>` : `<button class="link-btn" data-savemeal="${slot}">⭐ Save as meal</button>`) : ''}</div></section>`;
     }
     // hidden-slot entries (e.g. old Early Snacks) still show so totals make sense
     const hidden = x.log.filter(l => !visibleSlots().includes(l.meal));
@@ -857,7 +857,7 @@
       o.addEventListener('click', e => { if (e.target === o) closeModal(); }); }
     const m = state.modal;
     const body = m.type === 'add' ? addSheet(m) : m.type === 'food' ? foodSheet(m) : m.type === 'entry' ? entrySheet(m)
-      : m.type === 'quick' ? quickSheet(m) : m.type === 'ex' ? exSheet(m) : m.type === 'meal' ? mealSheet(m) : m.type === 'tell' ? tellSheet(m) : m.type === 'scan' ? scanSheet(m) : m.type === 'sched' ? schedSheet(m) : m.type === 'savemeal' ? saveMealSheet(m) : m.type === 'copy' ? copySheet(m) : m.type === 'news' ? newsSheet(m) : m.type === 'coach' ? coachSheet(m)
+      : m.type === 'quick' ? quickSheet(m) : m.type === 'ex' ? exSheet(m) : m.type === 'meal' ? mealSheet(m) : m.type === 'tell' ? tellSheet(m) : m.type === 'scan' ? scanSheet(m) : m.type === 'sched' ? schedSheet(m) : m.type === 'savemeal' ? saveMealSheet(m) : m.type === 'copy' ? copySheet(m) : m.type === 'news' ? newsSheet(m) : m.type === 'coach' ? coachSheet(m) : m.type === 'delmeal' ? delMealSheet(m)
       : m.type === 'wzswap' ? wzSwapSheet(m) : m.type === 'wzpull' ? wzPullSheet(m) : m.type === 'wzapply' ? wzApplySheet(m) : m.type === 'wzsave' ? wzSaveSheet(m) : m.type === 'wzplans' ? wzPlansSheet(m) : m.type === 'wztol' ? wzTolSheet(m) : '';
     // While searching, swap only the results so the search box (and the iPhone keyboard) stay put
     if (m.type === 'add' && o._m === m && o._tab === m.tab && o._slot === m.slot && $('#addres') && $('#q')) {
@@ -1238,6 +1238,29 @@
       ${list.map((x, i) => { const r = exRate(x.name); return `<button class="pick" data-xpick="${i}"><div class="nm"><div>${esc(x.name)}</div><small>${x.last ? 'last ' + esc(dayLabel(x.last)) : 'not logged yet'}</small></div><div class="cal" style="font-size:.85rem;color:var(--muted)">${r ? (+r.rate.toFixed(1)) + '/min' : ''}</div></button>`; }).join('')
       || (q ? '' : '<div class="empty">No activities yet.</div>')}</div>`;
   }
+  // Delete meal: asks first, then removes every item in that meal on that day (planned or eaten)
+  const mealItems = (date, slot) => (I().logByDate.get(date) || []).filter(l => l.meal === slot);
+  function delMealSheet(m) {
+    const items = mealItems(m.date, m.slot), del = items.filter(l => l.id), keep = items.length - del.length;
+    const cal = del.reduce((a, l) => a + (l.cal || 0), 0);
+    return head(`Delete ${m.slot}?`) + `<div class="sheet-body">
+      <div class="ask">This will delete the entire meal. Are you sure?</div>
+      <div class="sub">${del.length} item${del.length === 1 ? '' : 's'} · ${fmt(cal)} cal · ${esc(m.slot)} · ${esc(dayLabel(m.date))}</div>
+      ${keep ? `<div class="sub">${keep} older item${keep === 1 ? '' : 's'} from Lose It! can't be deleted here and will stay.</div>` : ''}
+      <div class="row-btns"><button class="btn ghost" data-m="close">Cancel</button><button class="btn del" data-m="delmealgo" ${del.length ? '' : 'disabled'}>Yes, delete</button></div></div>`;
+  }
+  function deleteMeal(date, slot) {
+    const gone = mealItems(date, slot).filter(l => l.id); if (!gone.length) return;
+    const planned = gone.map(isPlanned), set = new Set(gone);
+    state.data.log = state.data.log.filter(x => !set.has(x)); persist();
+    gone.forEach(l => enqueue('deleteLog', { id: l.id })); render();
+    toast(`Deleted ${slot} (${gone.length} item${gone.length === 1 ? '' : 's'})`, 'Undo', () => {
+      const copies = gone.map(l => { const c = { ...l }; delete c.id; return c; });
+      addEntries(copies, date, true);
+      if (date <= today()) copies.forEach((c, i) => { if (planned[i]) markPlanned(c, true); });
+      render();
+    });
+  }
   function mealSheet(m) {
     const g = m.group, off = m.off || [];
     const items = g.items.map((x, i) => `<div class="entry meal-item ${off.includes(i) ? 'off' : ''}" role="button" data-mitem="${i}">
@@ -1487,6 +1510,7 @@
     document.querySelectorAll('[data-act]').forEach(b => b.onclick = () => act(b.dataset.act));
     document.querySelectorAll('[data-macro]').forEach(b => b.onclick = () => { state.macro = state.macro === b.dataset.macro ? null : b.dataset.macro; render(); });
     document.querySelectorAll('[data-addslot]').forEach(b => b.onclick = () => openModal({ type: 'add', slot: b.dataset.addslot, tab: 'foods' }));
+    document.querySelectorAll('[data-delmeal]').forEach(b => b.onclick = () => openModal({ type: 'delmeal', slot: b.dataset.delmeal, date: state.date }));
     bindSwipe();
     document.querySelectorAll('[data-swdel]').forEach(b => b.onclick = ev => { ev.stopPropagation(); swipeDelete(b.dataset.swdel); });
     document.querySelectorAll('[data-entry]').forEach(b => b.onclick = () => {
@@ -1771,6 +1795,7 @@
       return toast(nm && ch ? 'Name and brand saved' : nm ? `Renamed: ${f.name}` : ch ? (f.brand ? `Brand set: ${f.brand}` : 'Brand cleared') : 'No change'); }
     if (a === 'entryate') { const l = m.entry; markPlanned(l, false); closeModal(); render(); return toast('Confirmed', 'Undo', () => { markPlanned(l, true); render(); }); }
     if (a === 'entryplan') { const l = m.entry; markPlanned(l, true); closeModal(); render(); return toast('Moved back to planned', 'Undo', () => { markPlanned(l, false); render(); }); }
+    if (a === 'delmealgo') { const { date, slot } = m; closeModal(); return deleteMeal(date, slot); }
     if (a === 'entrydel') {
       const l = m.entry; state.data.log = state.data.log.filter(x => x !== l); persist();
       enqueue('deleteLog', { id: l.id }); closeModal(); render(); return toast('Deleted');
