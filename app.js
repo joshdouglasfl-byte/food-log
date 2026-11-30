@@ -528,7 +528,7 @@
       <div><b>${fmt(x.burned)}</b><span>Exercise</span></div><div class="left ${over ? 'over' : ''}"><b>${fmt(Math.abs(x.left))}</b><span>${over ? 'Over' : 'Left'}</span></div></div>`;
     let h = coachCard() + `<section class="card">${summary}
       <div class="bar"><div class="fill ${over ? 'over' : ''}" style="width:${pct}%"></div>${x.burned ? `<div class="mark" style="left:${markPct}%"></div>` : ''}</div>
-      <div class="macros">${MACROS.map(([k, lb]) => macroChip(k, lb, x[k])).join('')}</div>
+      <div class="macros">${MACROS.map(([k, lb]) => macroChip(k, lb, x)).join('')}</div>
       ${state.macro ? `<div class="mac-hint">Showing ${macroName()} for each food · ${x.log.filter(l => l[state.macro] == null).length ? `<span class="mac-miss">${x.log.filter(l => l[state.macro] == null).length} missing</span>` : 'none missing'} · tap again to hide</div>` : ''}
       <div class="macros">${x.log.some(isPlanned) ? `<span>🕒 ${fmt(x.log.filter(isPlanned).reduce((a, l) => a + l.cal, 0))} planned</span>` : ''}</div></section>`;
     for (const slot of visibleSlots()) {
@@ -565,10 +565,23 @@
   // Protein and fiber are "reach at least" goals; carbs and fat are "stay under" limits
   const MACRO_MIN = { pro: true, fib: true };
   const macroGoal = k => { const v = Number(profile()[`${MACROS.find(m => m[0] === k)[1]} goal (g)`]); return v > 0 ? v : null; };
-  function macroChip(k, lb, v) {
-    const g = macroGoal(k), pct = g ? Math.min(100, v / g * 100) : 0;
-    const st = !g ? '' : MACRO_MIN[k] ? (v >= g ? 'met' : '') : (v > g ? 'over' : '');
-    return `<button class="mac ${state.macro === k ? 'on' : ''} ${st}" data-macro="${k}">${lb}<b>${r0(v)}${g ? `<small> / ${r0(g)}</small>` : ''} g</b>${g ? `<i class="mac-bar"><i style="width:${pct}%"></i></i>` : ''}</button>`;
+  // Today banner chip: color = eaten + planned vs the goal (protein/fiber minimums, carbs/fat limits).
+  // Solid bar = eaten, faint = planned, line = goal; the bar runs to 120% of the goal so overages show.
+  // Gray while nothing is planned and the day is still open (not done, not past, before 8 PM).
+  function macroChip(k, lb, x) {
+    const g = macroGoal(k), tot = x[k] || 0;
+    const eaten = x.log.filter(l => !isPlanned(l)).reduce((a, l) => a + (l[k] || 0), 0);
+    const on = state.macro === k ? 'on' : '';
+    if (!g) return `<button class="mac ${on}" data-macro="${k}">${lb}<b>${r0(tot)} g</b></button>`;
+    const min = !!MACRO_MIN[k], hasPlan = x.log.some(isPlanned), d = state.date, t = today();
+    const settled = hasPlan || x.done || d < t || (d === t && new Date().getHours() >= 20);
+    let st, msg;
+    if (!settled && !(!min && tot > g)) { st = 'gray'; msg = min ? `${r0(g - tot)} g to go` : `${r0(g - tot)} g left`; if (min && tot >= g) { st = 'green'; msg = 'Goal met'; } }
+    else if (min) { st = tot >= g ? 'green' : tot >= g * 0.85 ? 'amber' : 'red'; msg = tot >= g ? (eaten >= g ? 'Goal met' : 'On track') : `${r0(g - tot)} g short`; }
+    else { st = tot <= g ? 'green' : tot <= g * 1.1 ? 'amber' : 'red'; msg = tot <= g ? `${r0(g - tot)} g left` : `${r0(tot - g)} g over`; }
+    const w = v => Math.min(100, Math.max(0, v / (g * 1.2) * 100)).toFixed(1);
+    const planned = tot - eaten > 0.5 ? `<span class="mac-plan">${r0(tot)} w/ plan</span>` : '';
+    return `<button class="mac mac-${st} ${on}" data-macro="${k}" aria-label="${lb}: ${r0(eaten)} of ${r0(g)} g eaten, ${r0(tot)} with plan, ${msg}">${lb}<b>${r0(eaten)}<small> / ${r0(g)}</small> g</b>${planned}<i class="mac-track"><i class="mac-pl" style="width:${w(tot)}%"></i><i class="mac-ea" style="width:${w(eaten)}%"></i><i class="mac-goal"></i></i><span class="mac-st">${msg}</span></button>`;
   }
   function macroGoalsCard() {
     const p = profile();

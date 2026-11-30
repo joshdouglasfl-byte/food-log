@@ -1,6 +1,15 @@
 {
  "entries": [
   {
+   "date": "2026-11-30",
+   "version": "20261130110513",
+   "items": [
+    "Macro chips on Today now color by where the day is heading: what you've eaten plus what's planned, against your goal. Green = on track, amber = close, red = well off",
+    "Each chip's bar shows eaten (solid), planned (faint) and a line at your goal, with a status like \"22 g short\" or \"15 g left\"",
+    "Gray means nothing's planned yet today, so the morning screen doesn't flash red"
+   ]
+  },
+  {
    "date": "2026-11-28",
    "version": "20261128175442",
    "items": [

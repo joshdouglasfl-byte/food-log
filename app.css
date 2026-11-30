@@ -352,3 +352,19 @@ nav.tabs button { min-width: 58px; }
 .plan-next .link-btn { padding: 0 0 0 4px; text-decoration: underline; }
 
 .watch-next{font-size:.8em;font-weight:500;color:var(--muted);margin-left:6px;white-space:nowrap}
+
+/* Today macro chips: eaten + planned vs goal (2026-11-30) */
+.mac-track { position: relative; display: block; width: 100%; height: 8px; border-radius: 4px; background: var(--line); margin-top: 5px; }
+.mac-track i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; }
+.mac-track .mac-pl { opacity: .35; }
+.mac-track .mac-goal { left: 83.33%; top: -3px; bottom: -3px; width: 2px; border-radius: 0; background: var(--ink); opacity: .7; }
+.mac-plan { font-size: .7rem; color: var(--muted); }
+.mac-st { font-size: .7rem; font-weight: 700; margin-top: 3px; white-space: nowrap; }
+.mac-green .mac-track i:not(.mac-goal) { background: #2f8a55; } .mac-green .mac-st { color: #22663f; }
+.mac-amber .mac-track i:not(.mac-goal) { background: #d98a00; } .mac-amber .mac-st { color: #94600a; }
+.mac-red .mac-track i:not(.mac-goal) { background: #c62828; } .mac-red .mac-st { color: #a82020; }
+.mac-gray .mac-track i:not(.mac-goal) { background: #8a9099; } .mac-gray .mac-st { color: #5f6670; }
+.mac-amber { border-color: #e8c27a; } .mac-red { border-color: #e7a3a3; }
+.mac.on .mac-st, .mac.on .mac-plan { color: #fff; }
+.mac.on .mac-track { background: rgba(255,255,255,.3); }
+.mac.on .mac-track .mac-goal { background: #fff; }
