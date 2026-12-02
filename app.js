@@ -711,6 +711,7 @@
     const f = d => parse(d).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: n >= 365 || parse(d).getFullYear() !== parse(t).getFullYear() ? 'numeric' : undefined });
     return { from, to, label: off === 0 ? `Last ${({ 7: 'week', 30: 'month', 90: 'quarter', 365: 'year' })[n]}` : `${f(from)} – ${f(to)}` };
   }
+  const goalWords = g => !g ? 'maintain' : `${g < 0 ? 'lose' : 'gain'} ${Math.abs(g)} lb/wk`;
   const PROG_KEYS = { fat: { goal: 'Fat mass goal (lb)', date: 'Goal date' }, weight: { goal: 'Weight goal (lb)', date: 'Weight goal date' } };
   function progressCard() {
     const p = profile();
@@ -749,12 +750,26 @@
     const need = goal != null && weeksLeft ? toGo / weeksLeft : null;
     let proj = null;
     if (goal != null && pace != null && pace < 0 && toGo > 0) proj = addDays(t, Math.round(toGo / -pace * 7));
+    // where the plan on the open plan tab leads: This week = this week's goal throughout;
+    // Next week onward = this week's goal until next Monday, then next week's goal. Weekly goal counted as lb of this metric.
+    const isNextTab = state.planScope !== 'this', nws = nextWeekStart();
+    const gThis = planFor(t)?.goal, gNext = isNextTab ? planFor(nws)?.goal : gThis;
+    const hasPlan = gThis != null && gNext != null;
+    const planAt = d => { const a = Math.min(daysBetween(t, d), Math.max(0, daysBetween(t, nws))), b = Math.max(0, daysBetween(t, d) - a);
+      return cur + (gThis * a + gNext * b) / 7; };
+    let planHit = null;   // date the plan reaches the goal
+    if (hasPlan && goal != null && toGo > 0) {
+      const a = Math.max(0, daysBetween(t, nws)), dropA = -gThis * a / 7;
+      if (dropA >= toGo) planHit = addDays(t, Math.ceil(toGo / -gThis * 7));
+      else if (gNext < 0) planHit = addDays(nws, Math.ceil((toGo - dropA) / -gNext * 7));
+    }
+    const planEnd = gdate && gdate > t ? gdate : addDays(t, 28);
     // chart: the window, plus the run to the goal date when looking at the current period
     const showGoal = goal != null && isNow;
     const W = 340, H = 170, L = 34, R = 8, T = 10, B = 22;
     const d0 = win.from, dEnd = showGoal && gdate && gdate > win.to ? gdate : win.to;
     const span = Math.max(1, daysBetween(d0, dEnd));
-    const vals = pts.map(x => x.v).concat(avg.map(x => x.v)).concat(showGoal ? [goal] : []);
+    const vals = pts.map(x => x.v).concat(avg.map(x => x.v)).concat(showGoal ? [goal] : []).concat(showGoal && hasPlan ? [planAt(planEnd)] : []);
     const lo = Math.floor(Math.min(...vals) - 1), hi = Math.ceil(Math.max(...vals) + 1);
     const X = d => L + daysBetween(d0, d) / span * (W - L - R), Y = v => T + (hi - v) / (hi - lo) * (H - T - B);
     const line = a => a.map((x, i) => `${i ? 'L' : 'M'}${X(x.d).toFixed(1)},${Y(x.v).toFixed(1)}`).join(' ');
@@ -768,6 +783,9 @@
       const segs = [];
       if (gdate && gdate > t) segs.push([X(t), Y(cur), X(gdate), Y(goal)]);
       if (pace != null) { const end = gdate && gdate > t ? gdate : addDays(t, 28); const py = Y(cur + pace * daysBetween(t, end) / 7); svg += `<path d="M${X(t)},${Y(cur)} L${X(end)},${py}" class="pace"/>`; segs.push([X(t), Y(cur), X(end), py]); }
+      if (hasPlan) { const pp = [t, ...(nws > t && nws < planEnd ? [nws] : []), planEnd].map(d => [X(d), Y(planAt(d))]);
+        svg += `<path d="${pp.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ')}" class="plan"/>`;
+        for (let i = 1; i < pp.length; i++) segs.push([...pp[i - 1], ...pp[i]]); }
       // place "goal N" where nothing is drawn: try left, middle, right, above then below the goal line
       const obs = pts.map(x => [X(x.d), Y(x.v)]).concat(avg.map(x => [X(x.d), Y(x.v)]));
       segs.forEach(([x1, y1, x2, y2]) => { for (let k = 0; k <= 40; k++) obs.push([x1 + (x2 - x1) * k / 40, y1 + (y2 - y1) * k / 40]); });
@@ -794,12 +812,13 @@
       txt += goal != null
         ? ` Now <b>${f1(cur)} lb</b>, <b>${f1(Math.max(0, toGo))} lb</b> from your ${goal} lb goal.
            ${need != null ? `By ${esc(fmtD(gdate))} you need <b>${f1(need)} lb/week</b>.` : 'Set a target date to see the pace you need.'}
-           ${pace != null ? `Last 4 weeks: <b>${f1(-pace)} lb/week</b> ${pace <= 0 ? 'down' : 'up'}${proj ? `, goal around <b>${esc(fmtD(proj))}</b>` : ''}. ${status}` : ''}`
+           ${pace != null ? `Last 4 weeks: <b>${f1(-pace)} lb/week</b> ${pace <= 0 ? 'down' : 'up'}${proj ? `, goal around <b>${esc(fmtD(proj))}</b>` : ''}. ${status}` : ''}
+           ${hasPlan ? `<br><span class="plan-proj">${isNextTab ? 'Next-week plan' : 'This-week plan'} (${esc(goalWords(gThis))}${gNext !== gThis ? `, then ${esc(goalWords(gNext))}` : ''}): <b>${f1(planAt(planEnd))} lb</b> by ${esc(fmtD(planEnd))}${toGo > 0 ? (planHit ? `, goal around <b>${esc(fmtD(planHit))}</b>` : ', never reaches the goal') : ''}.</span>` : ''}`
         : ` Now <b>${f1(cur)} lb</b>. Set a goal below to track pace.`;
     }
     const lastV = useFat ? f1(fatAll[fatAll.length - 1].fatLb) : all[all.length - 1].weight;
     return `<section class="card"><h2>Progress<small>last ${label.toLowerCase()} ${lastV} lb</small></h2>${seg}${nav}${svg}
-      <div class="plan-legend"><span><i class="avg"></i>${label} (avg)</span>${showGoal ? '<span><i class="need"></i>Needed</span><span><i class="pace"></i>Your pace</span>' : ''}</div>
+      <div class="plan-legend"><span><i class="avg"></i>${label} (avg)</span>${showGoal ? '<span><i class="need"></i>Needed</span><span><i class="pace"></i>Your pace</span>' + (hasPlan ? `<span><i class="plan"></i>${isNextTab ? 'Next-week plan' : 'This-week plan'}</span>` : '') : ''}</div>
       <p class="plan-txt" style="margin-top:10px">${txt}</p>${editor}</section>`;
   }
   function settingsView() {

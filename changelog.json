@@ -2,10 +2,11 @@
  "entries": [
   {
    "date": "2026-12-02",
-   "version": "20261202111258",
+   "version": "20261202163411",
    "items": [
     "The status under the page title now says \"Syncing…\" (was \"Saving…\") and stays up until the whole sync finishes, including fetching the latest data",
-    "Settings > Sync shows \"Syncing now…\" while a sync runs and updates Last sync the moment it finishes, instead of showing the previous time"
+    "Settings > Sync shows \"Syncing now…\" while a sync runs and updates Last sync the moment it finishes, instead of showing the previous time",
+    "Progress chart: a purple line and a line of text show where your plan leads (amount by your target date and when you'd hit your goal), following the plan tab you have open (This week or Next week onward)"
    ]
   },
   {
