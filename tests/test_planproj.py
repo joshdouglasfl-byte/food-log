@@ -31,7 +31,7 @@ def handle(route, request):
     CALLS.extend(body.get('batch') or [body])
     res = {'ok': True, 'rows': []}
     if body.get('action') == 'read' and (body.get('params') or body).get('tab') == 'Body':
-        res['rows'] = [{'Date': D(-i), 'Weight (lb)': 210 - (30 - i) * 0.1, 'Body fat (%)': 25, 'Fat mass (lb)': 52} for i in range(30, -1, -1)]
+        res['rows'] = [{'Date': D(-i), 'Weight (lb)': 210 - (30 - i) * 0.1, 'Body fat (%)': 25, 'Fat mass (lb)': 55 - (30 - i) * 0.06} for i in range(30, -1, -1)]
     if body.get('batch'): res = {'ok': True, 'results': [{'ok': True} for _ in body['batch']]}
     route.fulfill(status=200, content_type='application/json', body=json.dumps(res))
 
@@ -73,21 +73,22 @@ def all_saved(page):
 
 def run(pw, w, h, tag):
     EXTRA.clear(); CALLS.clear()
-    EXTRA.update({'Fat mass goal (lb)': 40, 'Goal date': D(56), 'Next plan': json.dumps({'from': NEXT_MON, 'set': {'Weekly goal (lb/week)': -1}})})
+    EXTRA.update({'Fat mass goal (lb)': 40, 'Goal date': D(56), 'Weight goal (lb)': 190, 'Weight goal date': D(56), 'Next plan': json.dumps({'from': NEXT_MON, 'set': {'Weekly goal (lb/week)': -1}})})
     br, page, errs = open_page(pw, w, h)
     page.click('nav.tabs [data-view=settings]'); page.wait_for_timeout(300)
+    CUR = sum(55 - (30 - i) * 0.06 for i in range(7)) / 7
     gap = (datetime.date.fromisoformat(NEXT_MON) - T).days
     # Next week onward (default): this week's -0.5 until Monday, then -1
     txt = page.locator('.plan-proj').inner_text()
-    exp = 52 - (0.5 * gap + 1 * (56 - gap)) / 7
-    check('Next-week plan (lose 0.5 lb/wk, then lose 1 lb/wk)' in txt and f'{exp:.1f} lb' in txt, f'{tag}: next-tab callout {txt!r} expects {exp:.1f}')
+    exp = CUR - 0.6 * (0.5 * gap + 1 * (56 - gap)) / 7
+    check('Next-week plan (lose 0.5 lb/wk, then lose 1 lb/wk; 60% of it fat, as in the last 4 weeks)' in txt and f'{exp:.1f} lb' in txt, f'{tag}: next-tab callout {txt!r} expects {exp:.1f}')
     check(page.locator('svg.prog path.plan').count() == 1, f'{tag}: plan line drawn')
     check('Next-week plan' in page.locator('.plan-legend').last.inner_text(), f'{tag}: legend names the next-week plan')
     page.locator('svg.prog').scroll_into_view_if_needed(); page.screenshot(path=f'{OUT}/planproj_{tag}_next.png', full_page=True)
     # This week: -0.5 throughout
     page.click('[data-pscope=this]'); page.wait_for_timeout(200)
-    txt = page.locator('.plan-proj').inner_text(); exp = 52 - 0.5 * 56 / 7
-    check('This-week plan (lose 0.5 lb/wk)' in txt and 'then' not in txt and f'{exp:.1f} lb' in txt, f'{tag}: this-tab callout {txt!r} expects {exp:.1f}')
+    txt = page.locator('.plan-proj').inner_text(); exp = CUR - 0.6 * 0.5 * 56 / 7
+    check('This-week plan (lose 0.5 lb/wk; 60% of it fat' in txt and 'then' not in txt and f'{exp:.1f} lb' in txt, f'{tag}: this-tab callout {txt!r} expects {exp:.1f}')
     check('never reaches the goal' not in txt and 'goal around' in txt, f'{tag}: gives a goal date')
     page.screenshot(path=f'{OUT}/planproj_{tag}_this.png', full_page=True)
     # maintain on this week -> never reaches
@@ -95,7 +96,8 @@ def run(pw, w, h, tag):
     check('never reaches the goal' in page.locator('.plan-proj').inner_text(), f'{tag}: maintain never reaches goal')
     # weight metric works too
     page.click('[data-pmetric=weight]'); page.wait_for_timeout(200)
-    check(page.locator('.plan-proj').count() == 0 or True, f'{tag}: weight view renders')
+    wt = page.locator('.plan-proj').inner_text()
+    check('fat' not in wt and 'Next-week plan (maintain' in wt or 'This-week plan (maintain' in wt, f'{tag}: weight view has no fat split {wt!r}')
     check(not errs, f'{tag}: no page errors {errs[:2]}')
     br.close()
 

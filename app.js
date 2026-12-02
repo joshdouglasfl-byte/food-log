@@ -755,13 +755,23 @@
     const isNextTab = state.planScope !== 'this', nws = nextWeekStart();
     const gThis = planFor(t)?.goal, gNext = isNextTab ? planFor(nws)?.goal : gThis;
     const hasPlan = gThis != null && gNext != null;
+    // Fat mass: only part of a weight change is fat. Use the share the readings show (fat-mass trend / weight trend on the
+    // same weigh-ins), last 4 weeks, else last 90 days; needs weight falling 0.25+ lb/week; kept within 0-100%.
+    let fatShare = 1, shareSrc = '';
+    if (useFat) {
+      for (const n of [28, 90]) {
+        const both = fatAll.filter(b => daysBetween(b.date, t) <= n);
+        const ws = fit(both.map(b => ({ d: b.date, v: b.weight }))), fs = fit(both.map(b => ({ d: b.date, v: b.fatLb })));
+        if (ws != null && fs != null && ws <= -0.25) { fatShare = Math.min(1, Math.max(0, fs / ws)); shareSrc = n === 28 ? 'last 4 weeks' : 'last 90 days'; break; }
+      }
+    }
     const planAt = d => { const a = Math.min(daysBetween(t, d), Math.max(0, daysBetween(t, nws))), b = Math.max(0, daysBetween(t, d) - a);
-      return cur + (gThis * a + gNext * b) / 7; };
+      return cur + fatShare * (gThis * a + gNext * b) / 7; };
     let planHit = null;   // date the plan reaches the goal
     if (hasPlan && goal != null && toGo > 0) {
-      const a = Math.max(0, daysBetween(t, nws)), dropA = -gThis * a / 7;
-      if (dropA >= toGo) planHit = addDays(t, Math.ceil(toGo / -gThis * 7));
-      else if (gNext < 0) planHit = addDays(nws, Math.ceil((toGo - dropA) / -gNext * 7));
+      const a = Math.max(0, daysBetween(t, nws)), rThis = -gThis * fatShare, rNext = -gNext * fatShare, dropA = rThis * a / 7;
+      if (rThis > 0 && dropA >= toGo) planHit = addDays(t, Math.ceil(toGo / rThis * 7));
+      else if (rNext > 0) planHit = addDays(nws, Math.ceil((toGo - dropA) / rNext * 7));
     }
     const planEnd = gdate && gdate > t ? gdate : addDays(t, 28);
     // chart: the window, plus the run to the goal date when looking at the current period
@@ -813,7 +823,7 @@
         ? ` Now <b>${f1(cur)} lb</b>, <b>${f1(Math.max(0, toGo))} lb</b> from your ${goal} lb goal.
            ${need != null ? `By ${esc(fmtD(gdate))} you need <b>${f1(need)} lb/week</b>.` : 'Set a target date to see the pace you need.'}
            ${pace != null ? `Last 4 weeks: <b>${f1(-pace)} lb/week</b> ${pace <= 0 ? 'down' : 'up'}${proj ? `, goal around <b>${esc(fmtD(proj))}</b>` : ''}. ${status}` : ''}
-           ${hasPlan ? `<br><span class="plan-proj">${isNextTab ? 'Next-week plan' : 'This-week plan'} (${esc(goalWords(gThis))}${gNext !== gThis ? `, then ${esc(goalWords(gNext))}` : ''}): <b>${f1(planAt(planEnd))} lb</b> by ${esc(fmtD(planEnd))}${toGo > 0 ? (planHit ? `, goal around <b>${esc(fmtD(planHit))}</b>` : ', never reaches the goal') : ''}.</span>` : ''}`
+           ${hasPlan ? `<br><span class="plan-proj">${isNextTab ? 'Next-week plan' : 'This-week plan'} (${esc(goalWords(gThis))}${gNext !== gThis ? `, then ${esc(goalWords(gNext))}` : ''}${useFat ? (shareSrc ? `; ${Math.round(fatShare * 100)}% of it fat, as in the ${shareSrc}` : '; all of it counted as fat until your weight trend shows a split') : ''}): <b>${f1(planAt(planEnd))} lb</b> by ${esc(fmtD(planEnd))}${toGo > 0 ? (planHit ? `, goal around <b>${esc(fmtD(planHit))}</b>` : ', never reaches the goal') : ''}.</span>` : ''}`
         : ` Now <b>${f1(cur)} lb</b>. Set a goal below to track pace.`;
     }
     const lastV = useFat ? f1(fatAll[fatAll.length - 1].fatLb) : all[all.length - 1].weight;
