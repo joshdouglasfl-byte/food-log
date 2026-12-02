@@ -1,6 +1,14 @@
 {
  "entries": [
   {
+   "date": "2026-12-02",
+   "version": "20261202111258",
+   "items": [
+    "The status under the page title now says \"Syncing…\" (was \"Saving…\") and stays up until the whole sync finishes, including fetching the latest data",
+    "Settings > Sync shows \"Syncing now…\" while a sync runs and updates Last sync the moment it finishes, instead of showing the previous time"
+   ]
+  },
+  {
    "date": "2026-11-30",
    "version": "20261130110513",
    "items": [

@@ -73,13 +73,14 @@ def boot(person):
                 meals=MEALS, log=LOG if person == 'Josh' else LOG[:400], exercise=EX, days=[], body=[dict(date=D(-i), weight=210 - i * 0.05, fatPct=25, fatLb=52) for i in range(30, 0, -1)],
                 plan=[], serverTime=datetime.datetime.now().isoformat())
 
-CALLS = []; PLANS = []; SLOW_COACH = [False]
+CALLS = []; PLANS = []; SLOW_COACH = [False]; HOLD_BOOT = [False]; HELD = []
 NOTES = [dict(Date=D(-1), Time='3:00', Person='Josh', From='Dietitian', Message='Old note, already read.', Status='Read', EntryID='CN1'),
          dict(Date=D(0), Time='3:00', Person='Josh', From='Dietitian', Message='Macros for the last 7 days: protein short. Go get it!', Status='New', EntryID='CN2')]
 def handle(route, request):
     _b = json.loads(request.post_data or '{}') if request.method == 'POST' else {}
     if request.method == 'GET' or _b.get('action') == 'bootstrap':   # bootstrap is a POST since 2026-11-24
         person = _b.get('person') or re.search(r'person=(\w+)', request.url).group(1)
+        if HOLD_BOOT[0]: HELD.append((route, person)); return
         return route.fulfill(status=200, content_type='application/json', body=json.dumps(boot(person)))
     body = json.loads(request.post_data or '{}'); CALLS.append(body)
     a = body.get('action'); res = {'ok': True}
@@ -126,6 +127,20 @@ def run(pw, w, h, tag):
     check('Nov 1' in before and 'Nov 1' not in after, f'{tag}: last sync updated {before!r} -> {after!r}')
     check(page.locator('.toast').count() and 'Synced' in page.locator('.toast').last.inner_text(), f'{tag}: Synced toast')
     page.screenshot(path=f'{OUT}/sync_{tag}_prefs.png')
+    # slow bootstrap: both labels say Syncing while it's in flight, and the time updates the moment it lands
+    page.evaluate("Object.keys(localStorage).filter(k => k.endsWith('lastSync')).forEach(k => localStorage.setItem(k, JSON.stringify('2026-11-01T10:00:00Z')))"); page.click('nav.tabs [data-view=day]'); page.click('nav.tabs [data-view=prefs]')
+    HOLD_BOOT[0] = True; page.click('[data-act=refresh]'); page.wait_for_timeout(300)
+    check(page.locator('#sync').inner_text() == 'Syncing…', f'{tag}: top label Syncing… while in flight ({page.locator("#sync").inner_text()!r})')
+    check(page.locator('#lastsync').inner_text() == 'Syncing now…', f'{tag}: settings shows Syncing now… ({page.locator("#lastsync").inner_text()!r})')
+    check(page.locator('#syncbtn').inner_text() == 'Syncing…', f'{tag}: button Syncing…')
+    page.screenshot(path=f'{OUT}/sync_{tag}_inflight.png')
+    HOLD_BOOT[0] = False
+    for r, pn in HELD: r.fulfill(status=200, content_type='application/json', body=json.dumps(boot(pn)))
+    HELD.clear(); page.wait_for_timeout(500)
+    ls = page.locator('#lastsync').inner_text()
+    check(ls.startswith('Last sync') and 'Nov 1' not in ls, f'{tag}: last sync current right after it lands ({ls!r})')
+    check(page.locator('#sync').inner_text() == '', f'{tag}: top label cleared')
+    check(page.locator('#syncbtn').inner_text() == '⟳ Sync now', f'{tag}: button reset')
     page.click('nav.tabs [data-view=week]'); page.wait_for_timeout(200)
     check(not errs, f'{tag}: no page errors {errs[:2]}')
     br.close()

@@ -101,6 +101,7 @@
     persist();
   }
   async function refresh(manual) {
+    state.fetching = (state.fetching || 0) + 1; renderSync();
     try {
       await flush();
       const gen = editGen;
@@ -129,6 +130,7 @@
       if (manual) toast(state.queue.length ? `Synced, ${state.queue.length} change${state.queue.length === 1 ? '' : 's'} still waiting` : 'Synced ✓');
       loadPlanned(); loadExFlags(); loadExLib(); loadBody(); loadServings(); loadCoach();
     } catch (e) { state.error = String(e.message || e); if (state.data) { if (manual && !state.modal) bgRender(); else renderSync(); } else render(); if (manual) toast(`Sync failed: ${state.error}`); }
+    finally { state.fetching = Math.max(0, (state.fetching || 1) - 1); renderSync(); }
   }
   const persist = () => { save('data', state.data); idx = null; };
   // Redraws from background loads wait while a picker or text box is in use: redrawing the page under an open
@@ -505,7 +507,11 @@
     const el = $('#sync'); if (!el) return;
     const n = state.queue.length;
     el.className = 'sync' + (state.error ? ' warn' : '');
-    el.textContent = state.error ? `Not synced${n ? ` (${n} waiting)` : ''}: ${state.error}` : state.syncing ? 'Saving…' : n ? `${n} waiting to save` : '';
+    const busy = state.syncing || state.fetching > 0;
+    el.textContent = state.error ? `Not synced${n ? ` (${n} waiting)` : ''}: ${state.error}` : busy ? 'Syncing…' : n ? `${n} waiting to save` : '';
+    // Settings > Sync card: show the sync in progress instead of the previous time, and the new time as soon as it lands
+    const ls = $('#lastsync'); if (ls) ls.textContent = busy ? 'Syncing now…' : `Last sync ${lastSyncText()}`;
+    const sb = $('#syncbtn'); if (sb) sb.textContent = busy ? 'Syncing…' : '⟳ Sync now';
   }
   function nav() {
     const b = (v, i, t) => `<button class="${state.view === v ? 'on' : ''}" data-view="${v}"><span class="i">${i}</span>${t}</button>`;
@@ -811,8 +817,8 @@
   function prefsView() {
     const vs = visibleSlots();
     return `<section class="card"><h2>Sync</h2><div class="sub" style="text-align:left;margin:0 0 4px">${state.queue.length ? `${state.queue.length} change${state.queue.length === 1 ? '' : 's'} waiting to save (next: ${esc(state.queue[0].action)}${state.queue[0].tries ? `, tried ${state.queue[0].tries}×` : ''})` : 'All changes saved'}${state.error ? ` · last error: ${esc(state.error)}` : ''}${load('failed', []).length ? ` · ${load('failed', []).length} set aside` : ''}</div>
-      <div class="sub" style="text-align:left;margin:0 0 10px">Last sync ${esc(lastSyncText())}</div>
-      <button class="btn big" data-act="refresh">${state.syncing ? 'Syncing…' : '⟳ Sync now'}</button></section>
+      <div class="sub" id="lastsync" style="text-align:left;margin:0 0 10px">${state.syncing || state.fetching > 0 ? 'Syncing now…' : `Last sync ${esc(lastSyncText())}`}</div>
+      <button class="btn big" id="syncbtn" data-act="refresh">${state.syncing || state.fetching > 0 ? 'Syncing…' : '⟳ Sync now'}</button></section>
       <section class="card"><h2>Meal sections</h2>${ALL_SLOTS.map(s => `<div class="toggle-row"><span>${s}</span><button class="switch ${vs.includes(s) ? 'on' : ''}" data-slot="${s}"></button></div>`).join('')}</section>
       <section class="card"><h2>Extras</h2><div class="toggle-row"><span>Track water</span><button class="switch ${waterOn() ? 'on' : ''}" data-act="water"></button></div>
         <div class="toggle-row"><span>Show progress against my target<small class="toggle-sub">Exercise shows as extra on top</small></span><button class="switch ${targetFirst() ? 'on' : ''}" data-act="targetfirst"></button></div></section>
