@@ -135,6 +135,18 @@ def run(pw, w, h, tag):
     check('McDouble Meal' in txt, f'{tag}: brand search finds saved meal')
     page.locator('#addres [data-smeal]').first.click(); page.wait_for_timeout(200)
     check('McDouble' in page.locator('.sheet').inner_text(), f'{tag}: tapping a found saved meal opens it')
+    check(page.locator('[data-m=mealsaveplan]').count() == 1, f'{tag}: "Add as not eaten yet" offered for today')
+    page.screenshot(path=f'{OUT}/meals_{tag}_mealsheet.png')
+    CALLS.clear(); page.click('[data-m=mealsaveplan]'); page.wait_for_timeout(600)
+    added = [c for c in CALLS if c.get('action') == 'addLog']
+    ids = [e['id'] for c in added for e in c['entries']]
+    pl = [c for c in CALLS if c.get('action') == 'update' and c.get('tab') == 'Log' and c['values'].get('Planned') == 'Yes' and c['id'] in ids]
+    check(len(ids) == 2 and len(pl) == 2, f'{tag}: meal added with both items not eaten ({len(ids)} added, {len(pl)} planned)')
+    unticked = page.evaluate("ids => FL_DEBUG.state.data.log.filter(l => ids.includes(l.id)).every(l => l.planned === true)", ids)
+    check(unticked, f'{tag}: items show as not eaten on today')
+    page.goto(page.url); page.wait_for_selector('nav.tabs'); page.wait_for_timeout(600)
+    page.locator('text=+ Add food').first.click(); page.wait_for_timeout(300); page.click('[data-tab=meals]'); page.wait_for_timeout(300)
+    page.fill('#q', 'mcdonald'); page.wait_for_timeout(500); page.locator('#addres [data-smeal]').first.click(); page.wait_for_timeout(200)
     page.click('[data-m=back]'); page.wait_for_timeout(200)
     page.fill('#q', 'zzzz'); page.wait_for_timeout(500)
     check('No meals match' in page.locator('#addres').inner_text(), f'{tag}: empty search message')

@@ -52,8 +52,15 @@
   async function api(action, body = {}) {
     if (!CFG.API_URL) throw new Error('API_URL not set in config.js');
     const payload = { action, key: load('key', ''), person: PERSON, ...body };
-    const res = await fetch(CFG.API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(payload) });
-    const j = await res.json();
+    const data = JSON.stringify(payload);
+    // keepalive lets a save finish if the phone is locked right after logging (iOS suspends the page);
+    // the timeout stops a request frozen by suspension from blocking the queue forever
+    const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 30000);
+    let j;
+    try {
+      const res = await fetch(CFG.API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: data, signal: ctl.signal, keepalive: data.length < 60000 });
+      j = await res.json();
+    } finally { clearTimeout(tm); }
     if (!j.ok) throw new Error(j.error || 'request failed');
     return j;
   }
@@ -86,7 +93,10 @@
       state.error = '';
     } catch (e) { state.error = String(e.message || e); }
     state.syncing = false; renderSync();
+    // anything still waiting (network blip, timeout) is retried shortly instead of waiting for the next app open
+    clearTimeout(retryT); if (state.queue.length && !document.hidden) retryT = setTimeout(flush, 15000);
   }
+  let retryT = null;
   function swapFoodId(tmp, real) {
     const d = state.data;
     d.foods.forEach(f => { if (f.id === tmp) f.id = real; });
@@ -1322,6 +1332,7 @@
       ${items}
       <div class="big-cal">${fmt(tot)}</div><div class="sub">to ${esc(m.slot)} · ${esc(dayLabel(state.date))}</div>
       <button class="btn big" data-m="mealsave" ${n ? '' : 'disabled'}>Add ${n} item${n === 1 ? '' : 's'}</button>
+      ${state.date <= today() && !wizOf(m) ? `<button class="btn ghost" style="width:100%;margin-top:8px" data-m="mealsaveplan" ${n ? '' : 'disabled'}>Add as not eaten yet</button>` : ''}
       ${g.id ? '<button class="danger" data-m="mealdel">Delete saved meal</button>' : ''}</div>`;
   }
   function saveMealSheet(m) {
@@ -1786,7 +1797,7 @@
       if (wizOf(m)) { closeModal(); return wzAddEntries([entryFromFood(f, qty, m.slot, unit)], m.slot); }
       closeModal(); return addEntries([entryFromFood(f, qty, m.slot, unit)]);
     }
-    if (a === 'mealsave') {
+    if (a === 'mealsave' || a === 'mealsaveplan') {
       const off = m.off || [];
       const es = m.group.items.filter((x, i) => !off.includes(i)).map(x => {
         const f = x.food && I().foodById.get(x.food);
@@ -1796,7 +1807,10 @@
         if (m.group.id && !off.length) { const w = wiz(); w.items.push(wzMealItem(m.group, m.slot, 'manual')); wzSave(); closeModal(); return toast(`Added to ${m.slot} in the plan`); }
         closeModal(); return wzAddEntries(es, m.slot);
       }
-      closeModal(); return addEntries(es);
+      closeModal(); addEntries(es);
+      // "Add as not eaten yet": items land planned (unticked) so he can tick each one off when eaten
+      if (a === 'mealsaveplan' && state.date <= today()) { es.forEach(e => markPlanned(e, true)); render(); }
+      return;
     }
     if (a === 'mealsavenew') {
       const name = ($('#mname').value || '').trim(); if (!name) return toast('Give the meal a name');
@@ -2391,12 +2405,15 @@
     return false;
   }
   document.addEventListener('visibilitychange', async () => {
-    if (document.hidden) return;
+    if (document.hidden) { flush(); return; } // last chance to send before iOS suspends the page
     if (await checkVersion()) return;
     if (openedOn !== today()) { openedOn = today(); state.date = today(); }
     refresh();
   });
   checkVersion();
   window.addEventListener('online', flush);
+  window.addEventListener('pagehide', () => flush());
+  // while the app is open, quietly check every minute for changes made on another device
+  setInterval(() => { if (!document.hidden && !state.fetching && !state.syncing) refresh(); }, 60000);
   window.FL_DEBUG = { state, I, suggestions, rewards, wiz, wzCands, wzWand, wzTotals, wzTargets, wzEval };
 })();
