@@ -1,6 +1,14 @@
 {
   "entries": [
     {
+      "date": "2026-12-07",
+      "version": "20261207182127",
+      "items": [
+        "Coming back to the app now resends any save the phone paused in the background right away, instead of waiting 30 seconds",
+        "A brief connection hiccup shows as \"saving…\" instead of a red \"Not synced\" message; red only appears if saves are still stuck after 2 minutes (or the sheet refuses a change)"
+      ]
+    },
+    {
       "date": "2026-12-05",
       "version": "20261205160454",
       "items": [

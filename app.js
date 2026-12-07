@@ -56,21 +56,30 @@
     // keepalive lets a save finish if the phone is locked right after logging (iOS suspends the page);
     // the timeout stops a request frozen by suspension from blocking the queue forever
     const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 30000);
+    inflight.add(ctl);
     let j;
     try {
       const res = await fetch(CFG.API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: data, signal: ctl.signal, keepalive: data.length < 60000 });
       j = await res.json();
-    } finally { clearTimeout(tm); }
+    } finally { clearTimeout(tm); inflight.delete(ctl); }
     if (!j.ok) throw new Error(j.error || 'request failed');
     return j;
   }
   // editGen goes up on every local change and every save that lands. A background read that saw it change while in
   // flight may hold the sheet as it was before that change, so it is dropped instead of undoing the change on screen.
   let editGen = 0, staleRetry = null;
+  // requests in flight; iOS freezes them when the app goes to the background, so they are cancelled and resent on return
+  const inflight = new Set();
+  const NET_ERR = /fetch|network|load failed|abort|timed out|offline/i;
   const readStale = g => g !== editGen || state.queue.length > 0;
   function enqueue(action, body, opt) { editGen++; state.queue.push({ action, body, qid: uid('q'), ...(opt && opt.optional ? { optional: true } : {}) }); save('queue', state.queue); flush(); }
-  async function flush() {
-    if (state.syncing || !state.queue.length) return;
+  let flushP = null;
+  function flush() {
+    if (state.syncing) return flushP;
+    if (!state.queue.length) return Promise.resolve();
+    flushP = flushNow(); return flushP;
+  }
+  async function flushNow() {
     state.syncing = true; renderSync();
     try {
       while (state.queue.length) {
@@ -80,7 +89,7 @@
         catch (err) {
           const msg = String(err.message || err);
           // network trouble: stop and retry later; a server refusal: retry 3 times, then set the job aside
-          if (/fetch|network|load failed|abort/i.test(msg)) throw err;
+          if (NET_ERR.test(msg)) throw err;
           job.tries = (job.tries || 0) + 1;
           // optional jobs (e.g. one that needs a newer sheet script) are set aside quietly on a server refusal
           if (job.tries < 3 && !job.optional) { save('queue', state.queue); throw err; }
@@ -115,9 +124,9 @@
     try {
       await flush();
       const gen = editGen;
-      const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 45000);
+      const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 45000); inflight.add(ctl);
       // POST so the key never sits in a request URL
-      const res = await fetch(CFG.API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'bootstrap', key: load('key', ''), person: PERSON }), signal: ctl.signal }); clearTimeout(tm);
+      const res = await fetch(CFG.API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'bootstrap', key: load('key', ''), person: PERSON }), signal: ctl.signal }).finally(() => { clearTimeout(tm); inflight.delete(ctl); });
       const j = await res.json();
       if (!j.ok) throw new Error(j.error);
       if (j.person && j.person !== PERSON) throw new Error(`this page's key belongs to ${j.person}; open ${PERSON}'s own setup link`);
@@ -513,12 +522,18 @@
     const ap = h < 12 ? 'AM' : 'PM', h12 = h % 12 || 12;
     return `${h12}:${String(WATCH_RUN.min).padStart(2, '0')} ${ap}`;
   }
+  // A connection hiccup (the phone paused a save in the background, a moment offline) retries on its own, so it shows
+  // as "saving" and turns red only if it lasts 2 minutes. A refusal from the sheet shows straight away.
+  let errSeen = '', errSince = 0;
+  const ERR_GRACE = 120000;
   function renderSync() {
     const el = $('#sync'); if (!el) return;
     const n = state.queue.length;
-    el.className = 'sync' + (state.error ? ' warn' : '');
+    if (state.error !== errSeen) { errSince = state.error && errSeen ? errSince || Date.now() : state.error ? Date.now() : 0; errSeen = state.error; }
+    const showErr = state.error && !(NET_ERR.test(state.error) && Date.now() - errSince < ERR_GRACE);
+    el.className = 'sync' + (showErr ? ' warn' : '');
     const busy = state.syncing || state.fetching > 0;
-    el.textContent = state.error ? `Not synced${n ? ` (${n} waiting)` : ''}: ${state.error}` : busy ? 'Syncing…' : n ? `${n} waiting to save` : '';
+    el.textContent = showErr ? `Not synced${n ? ` (${n} waiting)` : ''}: ${state.error}` : busy ? 'Syncing…' : n ? `${n} saving…` : '';
     // Settings > Sync card: show the sync in progress instead of the previous time, and the new time as soon as it lands
     const ls = $('#lastsync'); if (ls) ls.textContent = busy ? 'Syncing now…' : `Last sync ${lastSyncText()}`;
     const sb = $('#syncbtn'); if (sb) sb.textContent = busy ? 'Syncing…' : '⟳ Sync now';
@@ -2406,6 +2421,8 @@
   }
   document.addEventListener('visibilitychange', async () => {
     if (document.hidden) { flush(); return; } // last chance to send before iOS suspends the page
+    // back from the background: cancel requests iOS froze mid-flight and send again now (saves skip rows already written)
+    if (inflight.size) { inflight.forEach(c => c.abort()); await Promise.resolve(flushP).catch(() => {}); }
     if (await checkVersion()) return;
     if (openedOn !== today()) { openedOn = today(); state.date = today(); }
     refresh();
