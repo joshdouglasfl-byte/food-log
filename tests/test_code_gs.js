@@ -1,0 +1,131 @@
+// Code.gs sync/history/batch/stamp/archive against a small SpreadsheetApp mock. Usage: node tests/test_code_gs.js <repo>
+const fs = require('fs'), vm = require('vm'), path = require('path'), crypto = require('crypto');
+const repo = process.argv[2] || '.';
+let fails = 0; const check = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
+const pad = n => String(n).padStart(2, '0');
+const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const CDate = vm.runInNewContext('Date', (global.__c = vm.createContext({})));   // dates must come from the script's realm
+const day = n => { const d = new CDate(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + n); return d; };
+
+class Range {
+  constructor(sh, r, c, nr, nc) { Object.assign(this, { sh, r, c, nr, nc }); }
+  getValues() { const o = []; for (let i = 0; i < this.nr; i++) { const row = []; for (let j = 0; j < this.nc; j++) { const v = (this.sh.v[this.r - 1 + i] || [])[this.c - 1 + j]; row.push(v === undefined ? '' : (typeof v === 'string' && v[0] === '=' ? this.sh.calc(v) : v)); } o.push(row); } return o; }
+  getFormulas() { const o = []; for (let i = 0; i < this.nr; i++) { const row = []; for (let j = 0; j < this.nc; j++) { const v = (this.sh.v[this.r - 1 + i] || [])[this.c - 1 + j]; row.push(typeof v === 'string' && v[0] === '=' ? v : ''); } o.push(row); } return o; }
+  setValues(vals) { vals.forEach((row, i) => row.forEach((v, j) => { const R = this.r - 1 + i; while (this.sh.v.length <= R) this.sh.v.push([]); this.sh.v[R][this.c - 1 + j] = typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? new CDate(v + 'T00:00:00') : v; })); return this; }
+  setValue(v) { return this.setValues([[v]]); }
+  getValue() { return this.getValues()[0][0]; }
+  setNumberFormat() { return this; } setFontWeight() { return this; } setFontColor() { return this; } setBackground() { return this; }
+  createTextFinder(t) { const self = this; return { matchEntireCell() { return this; }, findNext() { const v = self.getValues(); for (let i = 0; i < v.length; i++) if (String(v[i][0]) === t) return { getRow: () => self.r + i }; return null; }, findAll() { return []; } }; }
+}
+class Sheet {
+  constructor(name, v) { this.name = name; this.v = v; }
+  getName() { return this.name; }
+  getLastRow() { let n = this.v.length; while (n && !this.v[n - 1].some(x => x !== '' && x !== undefined)) n--; return n; }
+  getLastColumn() { return Math.max(0, ...this.v.map(r => r.length)); }
+  getMaxColumns() { return Math.max(26, this.getLastColumn()); }
+  insertColumnsAfter() {}
+  getRange(r, c, nr = 1, nc = 1) { return new Range(this, r, c, nr, nc); }
+  getDataRange() { return new Range(this, 1, 1, this.getLastRow(), this.getLastColumn()); }
+  deleteRows(r, n) { this.v.splice(r - 1, n); } deleteRow(r) { this.v.splice(r - 1, 1); }
+  setFrozenRows() {} setColumnWidth() {} appendRow(row) { this.v.push(row); }
+  calc(f) {   // =SUMIFS(Log!$I:$I,Log!$A:$A,A5,Log!$C:$C,B5)
+    const m = f.match(/^=SUMIFS\(Log!\$I:\$I,Log!\$A:\$A,A(\d+),Log!\$C:\$C,B(\d+)\)$/); if (!m) return 0;
+    const me = this.v[+m[1] - 1], L = ss.getSheetByName('Log').v.slice(1);
+    return L.filter(r => r[0] instanceof CDate && ymd(r[0]) === ymd(me[0]) && r[2] === me[1]).reduce((a, r) => a + (Number(r[8]) || 0), 0);
+  }
+}
+const LOGH = ['Date', 'Time', 'Person', 'FoodID', 'Meal', 'Food', 'Qty', 'Unit', 'Calories', 'Protein', 'Fiber', 'Carbs', 'Fat', 'Estimate', 'EntryID', 'Planned'];
+const logRows = [LOGH];
+for (let d = 500; d >= -3; d -= 1) for (const p of ['Josh', 'Michelle']) logRows.push([day(-d), '', p, 'F1', 'Breakfast', 'Oatmeal', 1, 'Serving', 150, 5, 4, 27, 3, 'No', `L${p[0]}${d}`, d < 0 ? 'Yes' : '']);
+const daysRows = [['Date', 'Person', 'Budget', 'Eaten', 'Exercise', 'Left', 'Done', 'Water']];
+for (const d of [450, 400, 30, 1]) { const r = daysRows.length + 1; daysRows.push([day(-d), 'Josh', 2000, `=SUMIFS(Log!$I:$I,Log!$A:$A,A${r},Log!$C:$C,B${r})`, 0, 0, 'No', '']); }
+const sheets = {
+  Log: new Sheet('Log', logRows),
+  Exercise: new Sheet('Exercise', [['Date', 'Person', 'Activity', 'Minutes', 'Calories', 'Source', 'EntryID', 'Planned', 'Estimate'], [day(-2), 'Josh', 'Bike ride', 45, 400, 'Apple Watch', 'AW1', 'No', ''], [day(-60), 'Josh', 'Walk', 30, 120, 'Manual', 'X1', '', 'Yes']]),
+  Profiles: new Sheet('Profiles', [['Person', 'Birthday'], ['Josh', new CDate('1975-06-01T00:00:00')]]),
+  Foods: new Sheet('Foods', [['FoodID', 'Name'], ['F1', 'Oatmeal']]),
+  Meals: new Sheet('Meals', [['MealID', 'Name', 'Items (FoodID x qty)', 'Calories']]),
+  Days: new Sheet('Days', daysRows),
+  Body: new Sheet('Body', [['Date', 'Person', 'Weight (lb)', 'Body fat (%)', 'Fat mass (lb)'], [day(-1), 'Josh', 209, 25, 52]]),
+  Plan: new Sheet('Plan', [['Date', 'Person', 'Target', 'Meals', 'Notes']]),
+  Exercises: new Sheet('Exercises', [['ExerciseID', 'Activity', 'Josh cal/min'], ['EX1', 'Bike ride', 9]]),
+  'Coach Notes': new Sheet('Coach Notes', [['Date', 'Time', 'Person', 'From', 'Message', 'Status', 'EntryID'], [day(0), '3:00', 'Josh', 'Dietitian', 'hi', 'New', 'CN1'], [day(0), '3:00', 'Michelle', 'Dietitian', 'hers', 'New', 'CN2']]),
+  Servings: new Sheet('Servings', [['FoodID', 'Unit', 'Grams', 'EntryID'], ['F1', 'Serving', 40, 'S1']]),
+};
+const ss = {
+  getSheetByName: n => sheets[n] || null, getSheets: () => Object.values(sheets), getSpreadsheetTimeZone: () => 'America/New_York',
+  insertSheet: n => (sheets[n] = new Sheet(n, [])),
+};
+const props = { KEYS: JSON.stringify({ kJ: { p: 'Josh', t: 'x' } }) };
+const triggers = [];
+const ctx = global.__c; Object.assign(ctx, {
+  SpreadsheetApp: { getActive: () => ss, openById: () => ss },
+  Utilities: {
+    formatDate: (d, tz, f) => { const s = ymd(d); return f === 'yyyy-MM-dd' ? s : f === 'HH:mm' ? `${pad(d.getHours())}:${pad(d.getMinutes())}` : s; },
+    getUuid: () => crypto.randomUUID(), DigestAlgorithm: { MD5: 'md5' },
+    computeDigest: (a, s) => [...crypto.createHash('md5').update(s).digest()], base64Encode: b => Buffer.from(b.map(x => x & 255)).toString('base64'),
+  },
+  PropertiesService: { getScriptProperties: () => ({ getProperty: k => props[k] || null, setProperty: (k, v) => { props[k] = v; }, deleteProperty: k => { delete props[k]; } }) },
+  LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
+  ContentService: { createTextOutput: s => ({ s, setMimeType() { return JSON.parse(s); } }), MimeType: { JSON: 1 } },
+  Logger: { log: m => { ctx.last = m; } },
+  ScriptApp: { getProjectTriggers: () => triggers, deleteTrigger() {}, newTrigger: h => ({ timeBased: () => ({ onMonthDay: () => ({ atHour: () => ({ create: () => triggers.push(h) }) }) }) }) },
+  CacheService: {}, UrlFetchApp: {}, console,
+});
+vm.runInContext(fs.readFileSync(path.join(repo, 'apps-script/Code.gs'), 'utf8') + '\nthis.handle_ = handle_; this.archiveLog = archiveLog; this.setupArchive = setupArchive;', ctx);
+const call = b => ctx.handle_(Object.assign({ key: 'kJ' }, b));
+
+// bootstrap: api 2 + stamp + flags
+let r = call({ action: 'bootstrap' });
+check(r.ok && r.api === 2 && r.stamp && r.log.length === 369 && r.log.every(l => 'pl' in l), `bootstrap api 2, 365 days, pl fields (${r.log.length})`);
+// sync full from last month
+const from = ymd(new Date(new Date().getFullYear(), new Date().getMonth() - 1, 1));
+r = call({ action: 'sync', full: true, from });
+check(r.ok && r.from === from && r.log.every(l => l.date >= from) && r.log.some(l => l.pl === 'Yes'), 'sync: log from window with Planned');
+check(r.extras.coach.length === 1 && r.extras.coach[0].Message === 'hi' && r.extras.exLib[0].Activity === 'Bike ride' && r.extras.servings.length === 1 && r.extras.body.length === 1, 'sync: extras, coach filtered to caller');
+check(r.exercise.length === 1 && r.exercise[0].pl === 'No', 'sync: exercise window + flags');
+const st = r.stamp;
+r = call({ action: 'sync', stamp: st, from });
+check(r.same === true && !r.log, 'sync: same stamp -> same');
+call({ action: 'append', tab: 'Sync Log', headers: ['EntryID', 'Date', 'Person', 'Total ms'], rows: [{ EntryID: 'S1', Date: ymd(day(0)), Person: 'Michelle', 'Total ms': 900 }] });
+check(sheets['Sync Log'] && sheets['Sync Log'].v[1][2] === 'Josh', 'Sync Log created, Person stamped by key');
+r = call({ action: 'sync', stamp: st, from });
+check(r.same === true, 'Sync Log append does not change the stamp');
+call({ action: 'setDay', date: ymd(day(0)), done: true });
+r = call({ action: 'sync', stamp: st, from });
+check(!r.same && r.log, 'a write through the script changes the stamp');
+const st2 = r.stamp;
+sheets.Log.v.push([day(0), '', 'Josh', 'F1', 'Lunch', 'Oatmeal', 1, 'Serving', 150, 5, 4, 27, 3, 'No', 'LX', '']);   // dietitian via Sheets API
+r = call({ action: 'sync', stamp: st2, from });
+check(!r.same, 'a row added outside the script changes the stamp');
+// history
+r = call({ action: 'history', from: ymd(day(-365)), to: from });
+check(r.ok && r.log.length && r.log.every(l => l.date >= ymd(day(-365)) && l.date < from) && r.log.every(l => l.food === 'F1'), 'history range, caller only');
+check(call({ action: 'history' }).ok === false, 'history needs from/to');
+// batch
+const n0 = sheets.Log.getLastRow();
+r = call({ action: 'batch', jobs: [{ action: 'addLog', body: { entries: [{ date: ymd(day(0)), meal: 'Snacks', name: 'A', qty: 1, unit: 'Each', cal: 10, id: 'LB1' }] } },
+  { action: 'addFood', body: { food: { name: 'Kiwi', unit: 'Each', cal: 42 } } },
+  { action: 'update', body: { tab: 'Profiles', id: 'x', values: {} } },
+  { action: 'addLog', body: { entries: [{ date: ymd(day(0)), meal: 'Snacks', name: 'B', qty: 1, unit: 'Each', cal: 10, id: 'LB2' }] } }] });
+check(r.ok && r.results.length === 3 && r.results[0].ok && r.results[1].id === 'F00002' && r.results[2].error === 'tab not allowed', `batch runs in order, stops at refusal ${JSON.stringify(r.results)}`);
+check(sheets.Log.getLastRow() === n0 + 1 && sheets.Log.v[n0][2] === 'Josh', 'batch: only the first addLog written, Person from key');
+r = call({ action: 'batch', jobs: [{ action: 'haeWorkouts', body: {} }] });
+check(r.results[0].ok === false, 'batch refuses haeWorkouts');
+r = call({ action: 'batch', jobs: [{ action: 'append', body: { tab: 'Sync Log', rows: [{ EntryID: 'S2' }] } }] });
+check(r.results[0].ok, 'batch append to an allowed tab');
+
+// archive
+const cutoff = ymd(new Date(new Date().getFullYear(), new Date().getMonth() - 12, 1));
+const before = sheets.Log.v.slice(1), oldN = before.filter(x => x[0] instanceof CDate && ymd(x[0]) < cutoff).length;
+const eaten450 = sheets.Days.getRange(2, 4).getValue();
+ctx.setupArchive();
+check(triggers.includes('archiveLog'), 'setupArchive adds the monthly trigger');
+const after = sheets.Log.v.slice(1), arch = sheets['Log Archive'].v;
+check(after.every(x => !(x[0] instanceof CDate) || ymd(x[0]) >= cutoff) && after.length === before.length - oldN, `Log keeps ${after.length} rows from ${cutoff} on`);
+check(arch.length === oldN + 1 && arch[0].join() === LOGH.join() && arch.slice(1).every(x => ymd(x[0]) < cutoff), `Log Archive has the ${oldN} older rows with the same header`);
+check(after.some(x => x[14] === 'LX') && after.some(x => x[14] === 'LB1'), 'recent rows untouched');
+check(sheets.Days.getRange(2, 4).getFormulas()[0][0] === '' && sheets.Days.getRange(2, 4).getValue() === eaten450 && eaten450 === 150, `Days food total frozen for archived dates (${eaten450})`);
+check(/^=SUMIFS/.test(sheets.Days.getRange(4, 4).getFormulas()[0][0]), 'Days formulas kept for recent dates');
+check(ctx.archiveLog() === 0, 'second run moves nothing');
+console.log(fails ? `FAILS: ${fails}` : 'ALL PASS');

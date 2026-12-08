@@ -77,12 +77,17 @@ function dropOldKeys() {
 // Generic actions only reach these tabs. Per-person tabs (with a Person column) are limited to the caller's rows.
 const GENERIC_TABS = {
   read: ['Exercise', 'Exercises', 'Log', 'Coach Notes', 'Servings', 'Body', 'Day Plans'],
-  append: ['Servings', 'Meals', 'Exercises', 'Feedback', 'Day Plans'],
+  append: ['Servings', 'Meals', 'Exercises', 'Feedback', 'Day Plans', 'Sync Log'],
   update: ['Coach Notes', 'Foods', 'Meals', 'Exercise', 'Log', 'Day Plans'],
   delete: ['Meals', 'Day Plans'],
   updateWhere: ['Log']
 };
-const CREATABLE_TABS = ['Day Plans'];   // append may create these if missing
+const CREATABLE_TABS = ['Day Plans', 'Sync Log'];   // append may create these if missing
+const API = 2;   // the app uses sync/history/batch once bootstrap or sync reports API >= 2
+// Actions that only read: no lock (except read/readWB, as before) and no change stamp
+const READS = ['bootstrap', 'sync', 'history', 'foodSearch', 'read', 'readWB'];
+const NO_LOCK = ['bootstrap', 'sync', 'history', 'foodSearch'];
+const SYNC_LOG_MAX = 20000;   // Sync Log keeps the newest rows
 
 function handle_(p) {
   const a = auth_(p);
@@ -90,37 +95,151 @@ function handle_(p) {
   if (a.hae !== (p.action === 'haeWorkouts') && !a.legacy) return out_({ ok: false, error: 'unauthorized' });
   if (!a.person) return out_({ ok: false, error: 'person required' });
   p.person = a.person;   // never trust a person sent by the caller
-  if (GENERIC_TABS[p.action] && GENERIC_TABS[p.action].indexOf(p.tab) < 0) return out_({ ok: false, error: 'tab not allowed' });
+  if (!tabOk_(p)) return out_({ ok: false, error: 'tab not allowed' });
   const lock = LockService.getScriptLock();
   try {
-    if (p.action !== 'bootstrap' && p.action !== 'foodSearch') lock.waitLock(20000);   // search reads nothing from the sheet
-    switch (p.action) {
-      case 'bootstrap': return out_(bootstrap_(p.person));
-      case 'addLog': return out_(addLog_(p));
-      case 'updateLog': return out_(updateLog_(p));
-      case 'deleteLog': return out_(deleteLog_(p));
-      case 'addFood': return out_(addFood_(p));
-      case 'addExercise': return out_(addExercise_(p));
-      case 'deleteExercise': return out_(deleteExercise_(p));
-      case 'setDay': return out_(setDay_(p));
-      case 'saveSettings': return out_(saveSettings_(p));
-      case 'addFeedback': return out_(addFeedback_(p));
-      case 'haeWorkouts': return out_(haeWorkouts_(p));
-      case 'foodSearch': return out_(foodSearch_(p));
-      // generic actions: new features use these, so the script rarely needs redeploying
-      case 'read': return out_(gRead_(p));
-      case 'readWB': return out_(wbRead_(p));
-      case 'append': return out_(gAppend_(p));
-      case 'update': return out_(gUpdate_(p));
-      case 'delete': return out_(gDelete_(p));
-      case 'updateWhere': return out_(gUpdateWhere_(p));
-      default: return out_({ ok: false, error: 'unknown action' });
-    }
+    if (NO_LOCK.indexOf(p.action) < 0) lock.waitLock(20000);   // search reads nothing from the sheet
+    const r = dispatch_(p);
+    if (writes_(p)) markChanged_();
+    return out_(r);
   } catch (err) {
     return out_({ ok: false, error: String(err) });
   } finally {
     try { lock.releaseLock(); } catch (e) {}
   }
+}
+function tabOk_(p) { return !GENERIC_TABS[p.action] || GENERIC_TABS[p.action].indexOf(p.tab) >= 0; }
+// true when the call may have changed what the app shows (Sync Log rows don't count)
+function writes_(p) {
+  if (p.action === 'batch') return (p.jobs || []).some(j => writes_({ action: j.action, tab: (j.body || {}).tab }));
+  return READS.indexOf(p.action) < 0 && !(p.action === 'append' && p.tab === 'Sync Log');
+}
+function dispatch_(p) {
+  switch (p.action) {
+    case 'bootstrap': return bootstrap_(p.person);
+    case 'sync': return sync_(p);
+    case 'history': return history_(p);
+    case 'batch': return batch_(p);
+    case 'addLog': return addLog_(p);
+    case 'updateLog': return updateLog_(p);
+    case 'deleteLog': return deleteLog_(p);
+    case 'addFood': return addFood_(p);
+    case 'addExercise': return addExercise_(p);
+    case 'deleteExercise': return deleteExercise_(p);
+    case 'setDay': return setDay_(p);
+    case 'saveSettings': return saveSettings_(p);
+    case 'addFeedback': return addFeedback_(p);
+    case 'haeWorkouts': return haeWorkouts_(p);
+    case 'foodSearch': return foodSearch_(p);
+    // generic actions: new features use these, so the script rarely needs redeploying
+    case 'read': return gRead_(p);
+    case 'readWB': return wbRead_(p);
+    case 'append': return gAppend_(p);
+    case 'update': return gUpdate_(p);
+    case 'delete': return gDelete_(p);
+    case 'updateWhere': return gUpdateWhere_(p);
+    default: return { ok: false, error: 'unknown action' };
+  }
+}
+
+// ---------- faster sync (API 2) ----------
+/** batch: {jobs:[{action, body}]} -> runs the app's queued saves in order under one lock, in one request.
+ *  Stops at the first refusal; results line up with jobs (shorter when it stopped). */
+const BATCH_OK = ['addLog', 'updateLog', 'deleteLog', 'addFood', 'addExercise', 'deleteExercise', 'setDay', 'saveSettings',
+  'addFeedback', 'append', 'update', 'delete', 'updateWhere'];
+function batch_(p) {
+  const jobs = (p.jobs || []).slice(0, 50), results = [];
+  for (let i = 0; i < jobs.length; i++) {
+    const j = jobs[i], q = Object.assign({}, j.body || {}, { action: j.action, person: p.person });
+    let r;
+    if (BATCH_OK.indexOf(j.action) < 0) r = { ok: false, error: 'not allowed in batch: ' + j.action };
+    else if (!tabOk_(q)) r = { ok: false, error: 'tab not allowed' };
+    else { try { r = dispatch_(q); } catch (err) { r = { ok: false, error: String(err) }; } }
+    results.push(r);
+    if (!r.ok) break;
+  }
+  return { ok: true, results };
+}
+// Change stamp: bumped by every write through this script; the tabs' row counts catch rows others add (dietitian, Sheets).
+function markChanged_() { try { PropertiesService.getScriptProperties().setProperty('CHANGED', String(Date.now())); } catch (e) {} }
+function stamp_() {
+  const parts = [PropertiesService.getScriptProperties().getProperty('CHANGED') || ''];
+  SpreadsheetApp.getActive().getSheets().forEach(s => {
+    const n = s.getName(); if (n !== 'Sync Log' && n !== 'HAE_Log') parts.push(n + ':' + s.getLastRow());
+  });
+  return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, parts.join('|')));
+}
+const isYmd_ = s => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
+/** sync: {stamp?, full?, from} -> {same: true} when nothing changed since `stamp` (and full isn't asked),
+ *  else everything the app shows in one go: bootstrap data with Log/Exercise from `from` on (plus their
+ *  Planned/Estimate flags), and the tabs the app used to read one by one (Exercises, Coach Notes, Servings, Body). */
+function sync_(p) {
+  const stamp = stamp_();
+  if (!p.full && p.stamp && p.stamp === stamp) return { ok: true, api: API, same: true, stamp };
+  const from = isYmd_(p.from) ? p.from : ymd_(new Date(new Date().getFullYear(), new Date().getMonth() - 1, 1));
+  const d = data_(p.person, from, null, true);
+  const rd = (tab, extra) => { try { return gRead_(Object.assign({ tab, person: p.person }, extra || {})).rows; } catch (e) { return null; } };
+  d.extras = { exLib: rd('Exercises'), coach: rd('Coach Notes', { limit: 30 }), servings: rd('Servings'), body: rd('Body') };
+  d.from = from; d.stamp = stamp;
+  return d;
+}
+/** history: {from, to} -> this person's Log and Exercise rows with from <= date < to (the app keeps them on the device) */
+function history_(p) {
+  if (!isYmd_(p.from) || !isYmd_(p.to)) return { ok: false, error: 'from and to required' };
+  const d = data_(p.person, p.from, p.to, false);
+  return { ok: true, api: API, from: p.from, to: p.to, log: d.log, exercise: d.exercise };
+}
+
+// ---------- archive: Log keeps 13 months, older rows move to Log Archive ----------
+/** Run setupArchive() once from the editor: it adds a monthly trigger (1st, around 3 AM) and archives now. */
+function setupArchive() {
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'archiveLog').forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger('archiveLog').timeBased().onMonthDay(1).atHour(3).create();
+  archiveLog();
+}
+/** Moves Log rows dated before the first of the month 12 months ago (this month + 12 = 13 months kept) to Log Archive.
+ *  Days rows for those dates keep their Food total as a plain number first, since their SUMIFS reads Log. */
+function archiveLog() {
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    const now = new Date(), cutoff = ymd_(new Date(now.getFullYear(), now.getMonth() - 12, 1));
+    const s = sh_(TABS.log), v = s.getDataRange().getValues(), h = v[0];
+    const old = [];
+    for (let i = 1; i < v.length; i++) if (v[i][0] instanceof Date && ymd_(v[i][0]) < cutoff) old.push(i);
+    if (!old.length) { Logger.log('Nothing to archive before ' + cutoff); return 0; }
+    // 1. freeze Days food totals for archived dates
+    const D = sh_(TABS.days), dn = D.getLastRow() - 1;
+    if (dn > 0) {
+      const dates = D.getRange(2, 1, dn, 1).getValues(), rg = D.getRange(2, 4, dn, 1), f = rg.getFormulas(), val = rg.getValues();
+      let touched = false;
+      const out = f.map((row, i) => {
+        if (row[0] && dates[i][0] instanceof Date && ymd_(dates[i][0]) < cutoff) { touched = true; return [val[i][0]]; }
+        return [row[0] || val[i][0]];
+      });
+      if (touched) rg.setValues(out);
+    }
+    // 2. copy to Log Archive (same columns)
+    const ss = SpreadsheetApp.getActive();
+    let a = ss.getSheetByName('Log Archive');
+    if (!a) {
+      a = ss.insertSheet('Log Archive');
+      a.getRange(1, 1, 1, h.length).setValues([h]).setFontWeight('bold').setFontColor('#FFFFFF').setBackground('#2F5D50');
+      a.setFrozenRows(1);
+    }
+    const rows = old.map(i => v[i]), start = a.getLastRow() + 1;
+    if (a.getMaxColumns() < h.length) a.insertColumnsAfter(a.getMaxColumns(), h.length - a.getMaxColumns());
+    a.getRange(start, 1, rows.length, h.length).setValues(rows);
+    a.getRange(start, 1, rows.length, 1).setNumberFormat('yyyy-mm-dd');
+    // 3. delete from Log, bottom-up in runs (rows others append at the bottom are never touched)
+    for (let k = old.length - 1; k >= 0;) {
+      let j = k; while (j > 0 && old[j - 1] === old[j] - 1) j--;
+      s.deleteRows(old[j] + 1, k - j + 1);   // v index i = sheet row i + 1
+      k = j - 1;
+    }
+    markChanged_();
+    Logger.log(`Archived ${old.length} Log rows dated before ${cutoff} to Log Archive`);
+    return old.length;
+  } finally { lock.releaseLock(); }
 }
 
 function out_(o) {
@@ -175,50 +294,63 @@ function findRowById_(name, colName, id) {
 function bootstrap_(person) {
   if (!person) return { ok: false, error: 'person required' };
   const since = new Date(); since.setDate(since.getDate() - LOG_DAYS);
+  const d = data_(person, ymd_(since), null, true);
+  d.stamp = stamp_();
+  return d;
+}
+/** Everything the app shows; Log/Exercise only from <= date (< to, when given). withRest = profile, foods, days etc. too.
+ *  Log rows carry pl (Planned), Exercise rows pl and es (Estimate) as written in the sheet. */
+function data_(person, from, to, withRest) {
+  if (!person) return { ok: false, error: 'person required' };
+  const inRange = r => r[0] instanceof Date && ymd_(r[0]) >= from && (!to || ymd_(r[0]) < to);
+  const out = { ok: true, api: API, person };
+
+  ensureIdCol_(TABS.log, 'EntryID');
+  const L = rows_(TABS.log), lPl = L.header.indexOf('Planned');
+  out.log = L.rows.filter(r => r[2] === person && inRange(r)).map(r => ({
+    date: ymd_(r[0]), time: r[1] instanceof Date ? Utilities.formatDate(r[1], TZ, 'HH:mm') : String(r[1] || ''),
+    food: r[3], meal: r[4], name: r[5], qty: num_(r[6]), unit: r[7], cal: num_(r[8]),
+    pro: num_(r[9]), fib: num_(r[10]), carb: num_(r[11]), fat: num_(r[12]), est: r[13] === 'Yes', id: r[14] || '',
+    pl: lPl >= 0 ? String(r[lPl] || '') : ''
+  }));
+
+  ensureIdCol_(TABS.exercise, 'EntryID');
+  const E = rows_(TABS.exercise), ePl = E.header.indexOf('Planned'), eEs = E.header.indexOf('Estimate');
+  out.exercise = E.rows.filter(r => r[1] === person && inRange(r)).map(r => ({
+    date: ymd_(r[0]), name: r[2], min: num_(r[3]), cal: num_(r[4]), source: r[5], id: r[6] || '',
+    pl: ePl >= 0 ? String(r[ePl] || '') : '', es: eEs >= 0 ? String(r[eEs] || '') : ''
+  }));
+  if (!withRest) return out;
 
   const P = rows_(TABS.profiles);
   const pr = P.rows.find(r => r[0] === person);
-  const profile = pr ? Object.fromEntries(P.header.map((h, i) => [h, h === 'Birthday' ? ymd_(pr[i]) : pr[i]])) : null;
+  out.profile = pr ? Object.fromEntries(P.header.map((h, i) => [h, h === 'Birthday' ? ymd_(pr[i]) : pr[i]])) : null;
 
   const F = rows_(TABS.foods);
-  const foods = F.rows.filter(r => r[0]).map(r => ({
+  out.foods = F.rows.filter(r => r[0]).map(r => ({
     id: r[0], name: r[1], brand: r[2], unit: r[3], per: Number(r[4]) || 1, cal: Number(r[5]) || 0,
     pro: num_(r[6]), fib: num_(r[7]), carb: num_(r[8]), fat: num_(r[9]), barcode: r[10], est: r[12] === 'Yes'
   }));
 
   const M = rows_(TABS.meals);
-  const meals = M.rows.filter(r => r[0]).map(r => ({ id: r[0], name: r[1], items: r[2], cal: num_(r[3]) }));
-
-  ensureIdCol_(TABS.log, 'EntryID');
-  const L = rows_(TABS.log);
-  const log = L.rows.filter(r => r[2] === person && r[0] instanceof Date && r[0] >= since).map(r => ({
-    date: ymd_(r[0]), time: r[1] instanceof Date ? Utilities.formatDate(r[1], TZ, 'HH:mm') : String(r[1] || ''),
-    food: r[3], meal: r[4], name: r[5], qty: num_(r[6]), unit: r[7], cal: num_(r[8]),
-    pro: num_(r[9]), fib: num_(r[10]), carb: num_(r[11]), fat: num_(r[12]), est: r[13] === 'Yes', id: r[14] || ''
-  }));
-
-  ensureIdCol_(TABS.exercise, 'EntryID');
-  const E = rows_(TABS.exercise);
-  const exercise = E.rows.filter(r => r[1] === person && r[0] instanceof Date && r[0] >= since).map(r => ({
-    date: ymd_(r[0]), name: r[2], min: num_(r[3]), cal: num_(r[4]), source: r[5], id: r[6] || ''
-  }));
+  out.meals = M.rows.filter(r => r[0]).map(r => ({ id: r[0], name: r[1], items: r[2], cal: num_(r[3]) }));
 
   const D = rows_(TABS.days);
-  const days = D.rows.filter(r => r[1] === person && r[0] instanceof Date).map(r => ({
+  out.days = D.rows.filter(r => r[1] === person && r[0] instanceof Date).map(r => ({
     date: ymd_(r[0]), budget: num_(r[2]), eaten: num_(r[3]), ex: num_(r[4]), done: r[6] === 'Yes', water: num_(r[7])
   }));
 
   const B = rows_(TABS.body);
-  const body = B.rows.filter(r => r[1] === person && r[0] instanceof Date).slice(-60).map(r => ({
+  out.body = B.rows.filter(r => r[1] === person && r[0] instanceof Date).slice(-60).map(r => ({
     date: ymd_(r[0]), weight: num_(r[2]), fatPct: num_(r[3]), fatLb: num_(r[4])
   }));
 
   const PL = rows_(TABS.plan);
-  const plan = PL.rows.filter(r => r[1] === person && r[0] instanceof Date).map(r => ({
+  out.plan = PL.rows.filter(r => r[1] === person && r[0] instanceof Date).map(r => ({
     date: ymd_(r[0]), target: num_(r[2]), meals: r[3], notes: r[4]
   }));
-
-  return { ok: true, person, profile, foods, meals, log, exercise, days, body, plan, serverTime: new Date().toISOString() };
+  out.serverTime = new Date().toISOString();
+  return out;
 }
 function num_(v) { return v === '' || v === null || v === undefined || isNaN(Number(v)) ? null : Number(v); }
 
@@ -561,6 +693,7 @@ function gAppend_(p) {
     h.forEach((k, i) => { if (/^\d{4}-\d{2}-\d{2}$/.test(String(o[k] || ''))) s.getRange(r, i + 1).setNumberFormat('yyyy-mm-dd'); });
     r++; added++;
   });
+  if (p.tab === 'Sync Log' && s.getLastRow() - 1 > SYNC_LOG_MAX) s.deleteRows(2, s.getLastRow() - 1 - SYNC_LOG_MAX);
   return { ok: true, added };
 }
 

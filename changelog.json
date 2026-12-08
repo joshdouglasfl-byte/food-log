@@ -1,6 +1,13 @@
 {
   "entries": [
     {
+      "date": "2026-12-08",
+      "version": "20261208120258",
+      "items": [
+        "Faster syncing, starting once the sheet script is updated: one request instead of seven, a quick check every minute while the app is open (a full download only when something changed), several saves sent together, and only last month onward downloaded each time (older history comes once a day)"
+      ]
+    },
+    {
       "date": "2026-12-07",
       "version": "20261207182127",
       "items": [

@@ -49,13 +49,13 @@
   const uid = p => p + Math.random().toString(36).slice(2, 10);
 
   // ---------- API ----------
-  async function api(action, body = {}) {
+  async function api(action, body = {}, ms = 30000) {
     if (!CFG.API_URL) throw new Error('API_URL not set in config.js');
     const payload = { action, key: load('key', ''), person: PERSON, ...body };
     const data = JSON.stringify(payload);
     // keepalive lets a save finish if the phone is locked right after logging (iOS suspends the page);
     // the timeout stops a request frozen by suspension from blocking the queue forever
-    const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 30000);
+    const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), ms);
     inflight.add(ctl);
     let j;
     try {
@@ -79,29 +79,67 @@
     if (!state.queue.length) return Promise.resolve();
     flushP = flushNow(); return flushP;
   }
+  // the sheet script's API level: 2 = sync/history/batch available (learned from bootstrap or sync replies)
+  let apiVer = load('apiVer', 0);
+  const setApi = v => { if (v !== apiVer) { apiVer = v; save('apiVer', v); } };
+  const UNKNOWN = /unknown action/i;
+  let lastFlush = null;
+  // a refused save: retry up to 3 times (then set it aside); optional jobs are set aside at once. true = keep going
+  function jobFailed(job, msg) {
+    job.tries = (job.tries || 0) + 1;
+    // optional jobs (e.g. one that needs a newer sheet script) are set aside quietly on a server refusal
+    if (job.tries < 3 && !job.optional) { save('queue', state.queue); return false; }
+    const failed = load('failed', []); failed.push({ ...job, error: msg, at: new Date().toISOString() }); save('failed', failed.slice(-20));
+    state.queue.shift(); save('queue', state.queue); return true;
+  }
+  function jobDone(job, j) {
+    if (job.action === 'addFood' && j && j.id && job.body.food.tempId) swapFoodId(job.body.food.tempId, j.id);
+    state.queue.shift(); save('queue', state.queue); editGen++;
+  }
   async function flushNow() {
     state.syncing = true; renderSync();
+    const st = { t0: performance.now(), jobs: 0, reqs: 0, err: '' };
     try {
       while (state.queue.length) {
+        // newer sheet script: send waiting saves together (up to 25; a new food ends a batch so later saves get its real id)
+        if (apiVer >= 2 && state.queue.length > 1) {
+          const jobs = [];
+          for (const q of state.queue) { jobs.push(q); if (q.action === 'addFood' || jobs.length >= 25) break; }
+          if (jobs.length > 1) {
+            let j;
+            try { st.reqs++; j = await api('batch', { jobs: jobs.map(q => ({ action: q.action, body: q.body })) }, 45000); }
+            catch (err) {
+              const msg = String(err.message || err);
+              if (UNKNOWN.test(msg)) { setApi(0); continue; }   // script rolled back: one at a time again
+              throw err;
+            }
+            let stop = false;
+            for (const r of j.results) {
+              const job = state.queue[0];
+              if (r && r.ok) { jobDone(job, r); st.jobs++; }
+              else if (!jobFailed(job, String((r && r.error) || 'request failed'))) { stop = true; throw new Error(String((r && r.error) || 'request failed')); }
+            }
+            if (!stop) continue;
+          }
+        }
         const job = state.queue[0];
         let j;
-        try { j = await api(job.action, job.body); }
+        try { st.reqs++; j = await api(job.action, job.body); }
         catch (err) {
           const msg = String(err.message || err);
           // network trouble: stop and retry later; a server refusal: retry 3 times, then set the job aside
           if (NET_ERR.test(msg)) throw err;
-          job.tries = (job.tries || 0) + 1;
-          // optional jobs (e.g. one that needs a newer sheet script) are set aside quietly on a server refusal
-          if (job.tries < 3 && !job.optional) { save('queue', state.queue); throw err; }
-          const failed = load('failed', []); failed.push({ ...job, error: msg, at: new Date().toISOString() }); save('failed', failed.slice(-20));
-          state.queue.shift(); save('queue', state.queue); continue;
+          if (!jobFailed(job, msg)) throw err;
+          continue;
         }
-        if (job.action === 'addFood' && j.id && job.body.food.tempId) swapFoodId(job.body.food.tempId, j.id);
-        state.queue.shift(); save('queue', state.queue); editGen++;
+        jobDone(job, j); st.jobs++;
       }
       state.error = '';
-    } catch (e) { state.error = String(e.message || e); }
+    } catch (e) { state.error = String(e.message || e); st.err = state.error; }
     state.syncing = false; renderSync();
+    lastFlush = { ms: Math.round(performance.now() - st.t0), jobs: st.jobs, reqs: st.reqs, err: st.err };
+    // a save on its own (not part of a sync) gets its own timing row
+    if (!state.fetching && st.reqs) logSync({ why: 'save', kind: 'save', save: lastFlush.ms, total: lastFlush.ms, sent: st.jobs, reqs: st.reqs, result: st.err || 'ok' });
     // anything still waiting (network blip, timeout) is retried shortly instead of waiting for the next app open
     clearTimeout(retryT); if (state.queue.length && !document.hidden) retryT = setTimeout(flush, 15000);
   }
@@ -119,37 +157,141 @@
     if (state.modal && state.modal.food === tmp) state.modal.food = real;
     persist();
   }
-  async function refresh(manual) {
+  // first day of last month: with the newer script a sync sends Log/Exercise from here on; older history comes once a day
+  const winFrom = () => { const d = new Date(); return ymd(new Date(d.getFullYear(), d.getMonth() - 1, 1)); };
+  const FULL_EVERY = 10 * 60000;   // a background check still does a full pull this often (catches in-place edits)
+  // Planned / Estimate flags as the sheet has them (sync/history/new bootstrap rows carry pl, es)
+  function applyFlags(log, exercise) {
+    const t = today();
+    log.forEach(l => { if (!('pl' in l)) return;
+      if (l.id) { if (l.date >= t) l.planned = l.pl === 'Yes'; else if (l.pl === 'Yes' || l.pl === 'No') l.planned = l.pl === 'Yes'; }
+      delete l.pl; });
+    exercise.forEach(e => { if (!('pl' in e)) return;
+      if (e.id) { if (e.pl === 'Yes' || e.pl === 'No') e.planned = e.pl === 'Yes'; e.est = e.es === 'Yes'; }
+      delete e.pl; delete e.es; });
+  }
+  async function refresh(manual, why) {
+    why = manual ? 'manual' : (why || 'auto');
+    const rec = { why, kind: 'full', script: apiVer >= 2 ? 'new' : 'old', save: 0, down: 0, extras: 0, sent: 0, reqs: 0 };
+    const t0 = performance.now();
+    let extrasP = null, logged = false;
     state.fetching = (state.fetching || 0) + 1; renderSync();
     try {
+      const q0 = state.queue.length;
       await flush();
+      if (q0 && lastFlush) { rec.save = lastFlush.ms; rec.sent = lastFlush.jobs; rec.reqs += lastFlush.reqs; }
       const gen = editGen;
-      const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 45000); inflight.add(ctl);
-      // POST so the key never sits in a request URL
-      const res = await fetch(CFG.API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'bootstrap', key: load('key', ''), person: PERSON }), signal: ctl.signal }).finally(() => { clearTimeout(tm); inflight.delete(ctl); });
-      const j = await res.json();
-      if (!j.ok) throw new Error(j.error);
+      const td = performance.now();
+      let j;
+      const check = why === 'auto' && apiVer >= 2 && state.data && load('stamp', '') && Date.now() - load('lastFull', 0) < FULL_EVERY;
+      try {
+        rec.reqs++;
+        // POST so the key never sits in a request URL
+        j = apiVer >= 2 ? await api('sync', { stamp: check ? load('stamp', '') : '', full: !check, from: winFrom() }, 45000)
+                        : await api('bootstrap', {}, 45000);
+      } catch (err) {
+        if (apiVer >= 2 && UNKNOWN.test(String(err.message || err))) { setApi(0); rec.script = 'old'; rec.reqs++; j = await api('bootstrap', {}, 45000); }
+        else throw err;
+      }
+      rec.down = Math.round(performance.now() - td);
       if (j.person && j.person !== PERSON) throw new Error(`this page's key belongs to ${j.person}; open ${PERSON}'s own setup link`);
+      if ((j.api || 0) >= 2) setApi(j.api);
+      if (j.stamp) save('stamp', j.stamp);
+      const winStart = j.from;
+      if (j.same) {   // nothing changed since the last pull
+        rec.kind = 'check';
+        if (!state.queue.length) save('lastSync', new Date().toISOString());
+        state.error = state.queue.length ? state.error : '';
+        renderSync();
+        if (manual) toast('Synced ✓');
+        return;
+      }
       const stale = state.data && readStale(gen);
-      if (stale && !state.queue.length && !staleRetry) staleRetry = setTimeout(() => { staleRetry = null; refresh(); }, 4000);
+      if (stale && !state.queue.length && !staleRetry) staleRetry = setTimeout(() => { staleRetry = null; refresh(false, 'retry'); }, 4000);
       if (!stale && !state.queue.length) {
         const prev = state.data || {};
+        const flagged = (j.log || []).some(l => 'pl' in l) || (j.exercise || []).some(e => 'pl' in e);
+        if (j.from) {   // only last month on: keep the older history already on this device
+          j.log = (prev.log || []).filter(l => l.date < j.from).concat(j.log);
+          j.exercise = (prev.exercise || []).filter(e => e.date < j.from).concat(j.exercise);
+        }
+        applyFlags(j.log, j.exercise);
         // carry over what the background loads add, so a refresh doesn't make screens flicker
         j.servings = prev.servings; j.bodyAll = prev.bodyAll;
-        const planned = new Map((prev.log || []).filter(l => l.id && l.planned !== undefined).map(l => [l.id, l.planned]));
-        j.log.forEach(l => { if (planned.has(l.id)) l.planned = planned.get(l.id); });
-        const exFlags = new Map((prev.exercise || []).filter(e => e.id).map(e => [e.id, e]));
-        j.exercise.forEach(e => { const o = exFlags.get(e.id); if (o) { if (o.planned !== undefined) e.planned = o.planned; if (o.est) e.est = true; } });
+        if (!flagged) {
+          const planned = new Map((prev.log || []).filter(l => l.id && l.planned !== undefined).map(l => [l.id, l.planned]));
+          j.log.forEach(l => { if (planned.has(l.id)) l.planned = planned.get(l.id); });
+          const exFlags = new Map((prev.exercise || []).filter(e => e.id).map(e => [e.id, e]));
+          j.exercise.forEach(e => { const o = exFlags.get(e.id); if (o) { if (o.planned !== undefined) e.planned = o.planned; if (o.est) e.est = true; } });
+        }
         j.exLib = prev.exLib; j.dayPlans = prev.dayPlans; j.coach = prev.coach;
-        state.data = j; persist(); state.error = ''; syncBudgets();
+        const ex = j.extras; delete j.extras; delete j.from; delete j.stamp;
+        state.data = j;
+        if (ex) {   // newer script: everything came in this one reply
+          if (ex.exLib) applyExLib(ex.exLib);
+          if (ex.coach) applyCoach(ex.coach);
+          if (ex.servings) applyServings(ex.servings);
+          if (ex.body) applyBody(ex.body);
+        }
+        persist(); state.error = ''; syncBudgets();
+        if (apiVer >= 2) save('lastFull', Date.now());
       } // don't overwrite unsynced local changes, or ones saved while this read was in flight
       state.error = state.queue.length ? state.error : '';
       if (!state.queue.length) save('lastSync', new Date().toISOString());
       if (!state.modal) bgRender(); else renderSync();
       if (manual) toast(state.queue.length ? `Synced, ${state.queue.length} change${state.queue.length === 1 ? '' : 's'} still waiting` : 'Synced ✓');
-      loadPlanned(); loadExFlags(); loadExLib(); loadBody(); loadServings(); loadCoach();
-    } catch (e) { state.error = String(e.message || e); if (state.data) { if (manual && !state.modal) bgRender(); else renderSync(); } else render(); if (manual) toast(`Sync failed: ${state.error}`); }
-    finally { state.fetching = Math.max(0, (state.fetching || 1) - 1); renderSync(); }
+      if (apiVer >= 2) {
+        if (!winStart) save('histDay', today());   // a bootstrap reply already held the whole year
+        else if (load('histDay', '') !== today()) loadHistory(winStart);
+      }
+      else {
+        const te = performance.now(); rec.reqs += 6;
+        extrasP = Promise.allSettled([loadPlanned(), loadExFlags(), loadExLib(), loadBody(), loadServings(), loadCoach()])
+          .then(() => { rec.extras = Math.round(performance.now() - te); });
+      }
+    } catch (e) { rec.result = String(e.message || e); state.error = rec.result; if (state.data) { if (manual && !state.modal) bgRender(); else renderSync(); } else render(); if (manual) toast(`Sync failed: ${state.error}`); }
+    finally {
+      state.fetching = Math.max(0, (state.fetching || 1) - 1); renderSync();
+      rec.result = rec.result || 'ok';
+      const fin = () => { rec.total = Math.round(performance.now() - t0); logSync(rec); };
+      if (extrasP) extrasP.then(fin); else fin();
+    }
+  }
+  // Older Log/Exercise history (a year back to the start of last month), fetched once a day and kept on this device
+  let histBusy = false;
+  async function loadHistory(to) {
+    if (histBusy) return; histBusy = true;
+    try {
+      const j = await api('history', { from: addDays(today(), -365), to }, 45000);
+      applyFlags(j.log, j.exercise);
+      state.data.log = j.log.concat(state.data.log.filter(l => l.date >= to));
+      state.data.exercise = j.exercise.concat(state.data.exercise.filter(e => e.date >= to));
+      persist(); save('histDay', today()); bgRender();
+    } catch (e) {} finally { histBusy = false; }
+  }
+
+  // ---------- sync timing log ----------
+  // Every sync is timed on this device and sent to the Sync Log tab in batches (once the sheet script allows it;
+  // until then they wait here, newest 1000 kept). Josh's Claude reads the tab to see whether syncing gets slower.
+  const device = () => /iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) ? 'iPad'
+    : /iPhone/.test(navigator.userAgent) ? 'iPhone' : 'Other';
+  let syncUp = false;
+  function logSync(rec) {
+    const d = new Date(), buf = load('syncTimes', []);
+    buf.push({ id: uid('S'), date: ymd(d), time: d.toTimeString().slice(0, 8), dev: device(), ...rec });
+    save('syncTimes', buf.slice(-1000));
+    if (apiVer >= 2 && (buf.length >= 10 || /open|resume|manual/.test(rec.why))) uploadSyncTimes();
+  }
+  async function uploadSyncTimes() {
+    if (syncUp) return; syncUp = true;
+    try {
+      const buf = load('syncTimes', []).slice(0, 200); if (!buf.length) return;
+      const rows = buf.map(r => ({ EntryID: r.id, Date: r.date, Time: r.time, Person: PERSON, Device: r.dev, Trigger: r.why, Kind: r.kind, Script: r.script || '',
+        'Save ms': r.save || 0, 'Download ms': r.down || 0, 'Extras ms': r.extras || 0, 'Total ms': r.total || 0, 'Changes sent': r.sent || 0, Requests: r.reqs || 0, Result: String(r.result || 'ok').slice(0, 200) }));
+      await api('append', { tab: 'Sync Log', headers: Object.keys(rows[0]), rows }, 45000);
+      const sent = new Set(buf.map(r => r.id));
+      save('syncTimes', load('syncTimes', []).filter(r => !sent.has(r.id)));
+    } catch (e) {} finally { syncUp = false; }
   }
   const persist = () => { save('data', state.data); idx = null; };
   // Redraws from background loads wait while a picker or text box is in use: redrawing the page under an open
@@ -180,10 +322,12 @@
   // Shared library of regular exercises (Exercises tab), with a cal/min rate per person
   async function loadExLib() {
     try {
-      const j = await api('read', { tab: 'Exercises' });
-      state.data.exLib = j.rows.filter(r => r.Activity).map(r => ({ id: r.ExerciseID, name: String(r.Activity).trim(), rate: Number(r[PERSON + ' cal/min']) || null }));
-      persist(); if (state.modal && state.modal.type === 'ex' && !state.modal.entry && !state.modal.name) renderModal();
+      applyExLib((await api('read', { tab: 'Exercises' })).rows);
     } catch (e) {}
+  }
+  function applyExLib(rows) {
+    state.data.exLib = rows.filter(r => r.Activity).map(r => ({ id: r.ExerciseID, name: String(r.Activity).trim(), rate: Number(r[PERSON + ' cal/min']) || null }));
+    persist(); if (state.modal && state.modal.type === 'ex' && !state.modal.entry && !state.modal.name) renderModal();
   }
   // Planned flags live in the Log tab's Planned column; read today and later via the generic read action
   async function loadPlanned() {
@@ -202,9 +346,11 @@
       const gen = editGen;
       const j = await api('read', { tab: 'Coach Notes', person: PERSON, limit: 30 });
       if (readStale(gen)) return;
-      state.data.coach = j.rows.filter(r => r.EntryID && r.Message).map(r => ({ id: String(r.EntryID), date: String(r.Date).slice(0, 10), time: String(r.Time || ''), from: String(r.From || 'Dietitian'), msg: String(r.Message), read: r.Status === 'Read' }));
-      persist(); bgRender();
+      applyCoach(j.rows); persist(); bgRender();
     } catch (e) {}
+  }
+  function applyCoach(rows) {
+    state.data.coach = rows.filter(r => r.EntryID && r.Message).map(r => ({ id: String(r.EntryID), date: String(r.Date).slice(0, 10), time: String(r.Time || ''), from: String(r.From || 'Dietitian'), msg: String(r.Message), read: r.Status === 'Read' }));
   }
   const coachUnread = () => (state.data.coach || []).filter(n => !n.read);
   function coachCard() {
@@ -225,25 +371,29 @@
 
   async function loadServings() {
     try {
-      const j = await api('read', { tab: 'Servings' });
-      const rows = j.rows.filter(r => r.FoodID && Number(r.Grams) > 0).map(r => ({ food: r.FoodID, unit: String(r.Unit || 'Serving'), grams: Number(r.Grams), id: r.EntryID }));
-      // keep servings added on this device that the sheet doesn't have yet (still queued, or the read raced the save);
-      // otherwise a just-scanned food loses its Serving unit and 2 servings gets logged as 2 grams
-      const have = new Set(rows.map(r => r.id)), queued = new Set(state.queue.flatMap(q => (q.body.rows || []).map(r => r.EntryID)));
-      const keep = (state.data.servings || []).filter(x => x.local && !have.has(x.id) && (queued.has(x.id) || Date.now() - x.local < 30 * 60000));
-      state.data.servings = rows.concat(keep);
+      applyServings((await api('read', { tab: 'Servings' })).rows);
       persist(); bgRender();
     } catch (e) {}
   }
+  function applyServings(all) {
+    const rows = all.filter(r => r.FoodID && Number(r.Grams) > 0).map(r => ({ food: r.FoodID, unit: String(r.Unit || 'Serving'), grams: Number(r.Grams), id: r.EntryID }));
+    // keep servings added on this device that the sheet doesn't have yet (still queued, or the read raced the save);
+    // otherwise a just-scanned food loses its Serving unit and 2 servings gets logged as 2 grams
+    const have = new Set(rows.map(r => r.id)), queued = new Set(state.queue.flatMap(q => (q.body.rows || []).map(r => r.EntryID)));
+    const keep = (state.data.servings || []).filter(x => x.local && !have.has(x.id) && (queued.has(x.id) || Date.now() - x.local < 30 * 60000));
+    state.data.servings = rows.concat(keep);
+  }
   async function loadBody() {
     try {
-      const j = await api('read', { tab: 'Body' });
-      state.data.bodyAll = j.rows.filter(r => r.Date && r['Weight (lb)'] !== '').map(r => ({
-        date: String(r.Date).slice(0, 10), weight: Number(r['Weight (lb)']) || null,
-        fatPct: r['Body fat (%)'] === '' ? null : Number(r['Body fat (%)']), fatLb: r['Fat mass (lb)'] === '' ? null : Number(r['Fat mass (lb)']) }))
-        .sort((a, b) => a.date < b.date ? -1 : 1);
+      applyBody((await api('read', { tab: 'Body' })).rows);
       persist(); if (state.view === 'settings') bgRender();
     } catch (e) {}
+  }
+  function applyBody(rows) {
+    state.data.bodyAll = rows.filter(r => r.Date && r['Weight (lb)'] !== '').map(r => ({
+      date: String(r.Date).slice(0, 10), weight: Number(r['Weight (lb)']) || null,
+      fatPct: r['Body fat (%)'] === '' ? null : Number(r['Body fat (%)']), fatLb: r['Fat mass (lb)'] === '' ? null : Number(r['Fat mass (lb)']) }))
+      .sort((a, b) => a.date < b.date ? -1 : 1);
   }
   const isPlanned = l => l.planned === true || (l.planned === undefined && l.date > today());
   // blank Planned: future rows and the dietitian's 'Lose It! plan' rows count as planned
@@ -2401,8 +2551,8 @@
   markIpad(); addEventListener('resize', markIpad);
   appStart();
   render();
-  refresh();
-  if (state.data) loadServings();
+  refresh(false, 'open');
+  if (state.data && apiVer < 2) loadServings();
   let openedOn = today();
   async function checkVersion() {
     try {
@@ -2425,12 +2575,12 @@
     if (inflight.size) { inflight.forEach(c => c.abort()); await Promise.resolve(flushP).catch(() => {}); }
     if (await checkVersion()) return;
     if (openedOn !== today()) { openedOn = today(); state.date = today(); }
-    refresh();
+    refresh(false, 'resume');
   });
   checkVersion();
   window.addEventListener('online', flush);
   window.addEventListener('pagehide', () => flush());
   // while the app is open, quietly check every minute for changes made on another device
-  setInterval(() => { if (!document.hidden && !state.fetching && !state.syncing) refresh(); }, 60000);
-  window.FL_DEBUG = { state, I, suggestions, rewards, wiz, wzCands, wzWand, wzTotals, wzTargets, wzEval };
+  setInterval(() => { if (!document.hidden && !state.fetching && !state.syncing) refresh(false, 'auto'); }, 60000);
+  window.FL_DEBUG = { state, refresh, flush, I, suggestions, rewards, wiz, wzCands, wzWand, wzTotals, wzTargets, wzEval };
 })();
