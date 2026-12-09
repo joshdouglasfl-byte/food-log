@@ -2,9 +2,10 @@
   "entries": [
     {
       "date": "2026-12-09",
-      "version": "20261209095202",
+      "version": "20261209100555",
       "items": [
-        "Quick changes in a row (like ticking off several items) now save together in one go"
+        "Quick changes in a row (like ticking off several items) now save together in one go",
+        "Faster full syncs once the sheet script is updated: only the recent end of your exercise, food and day history is read each time, and quick checks look at fewer tabs (a new serving size can take up to a day to reach your other device)"
       ]
     },
     {

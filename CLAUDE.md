@@ -193,3 +193,9 @@ Josh: syncing felt slower (the 2026-12-02/05 changes made it more visible). He a
 - `gAppend_` writes all new rows in one setValues (was one write + per-cell date format per row, under the lock) and formats date columns once.
 - Saves wait `SAVE_WAIT` 800 ms after the last enqueue (`saveT`), so bursts go as one batch; `flush()` (hide, sync, retry) sends at once. Tests that check calls right after a tap wait 1.5 s now (test_meals, test_wiz).
 - Not done: keeping a download when a save lands mid-read (the `readStale` retry). Replaying local edits over server data risks the 2026-11-26 revert bug; revisit once full syncs are faster.
+- Trims (2026-12-09, Josh adopted all 5 from the decision board; needs one redeploy). First per-section sample (Josh iPhone 9:53): stamp 1398, log 1537, exercise 2965, days 2830, body 401 + xBody 535, xServings 426, others ~1.9 s; script 11.6 s of 13.7 s.
+  1. `tailRows_(tab, from)`: sync reads Log/Exercise/Days bottom-up in `TAIL_CHUNK` 300-row chunks until a chunk reaches dates `TAIL_MARGIN_DAYS` (14) before `from` (rows are appended at the bottom). Bootstrap and history still read whole tabs.
+  2. Days: sync sends Days from `from` on (`days_()`); `history` adds `days` (today-365 to from) and the app keeps Days older than a year from its own copy (streaks/badges).
+  3. `STAMP_TABS` = Log, Exercise, Days, Body, Coach Notes, Foods (was every tab).
+  4. Body read once: `data_` builds `bodyRows` (generic row objects) for `extras.body`.
+  5. Servings moved from sync extras to `history` (once a day); a new serving size can take a day to reach another device (its own device has it at once).

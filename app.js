@@ -220,6 +220,7 @@
         if (j.from) {   // only last month on: keep the older history already on this device
           j.log = (prev.log || []).filter(l => l.date < j.from).concat(j.log);
           j.exercise = (prev.exercise || []).filter(e => e.date < j.from).concat(j.exercise);
+          j.days = (prev.days || []).filter(d => d.date < j.from).concat(j.days || []);
         }
         applyFlags(j.log, j.exercise);
         // carry over what the background loads add, so a refresh doesn't make screens flicker
@@ -268,10 +269,14 @@
   async function loadHistory(to) {
     if (histBusy) return; histBusy = true;
     try {
-      const j = await api('history', { from: addDays(today(), -365), to }, 45000);
+      const from = addDays(today(), -365);
+      const j = await api('history', { from, to }, 45000);
       applyFlags(j.log, j.exercise);
       state.data.log = j.log.concat(state.data.log.filter(l => l.date >= to));
       state.data.exercise = j.exercise.concat(state.data.exercise.filter(e => e.date >= to));
+      // Days: keep the older years already here (streaks and badges look further back than a year)
+      if (j.days) { const d = state.data.days || []; state.data.days = d.filter(x => x.date < from).concat(j.days, d.filter(x => x.date >= to)); }
+      if (j.servings) applyServings(j.servings);
       persist(); save('histDay', today()); bgRender();
     } catch (e) {} finally { histBusy = false; }
   }

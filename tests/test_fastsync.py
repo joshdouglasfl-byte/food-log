@@ -19,6 +19,7 @@ def row(fid, date, i, pl=''):
 ALL_LOG = [row('F1' if d % 2 else 'F2', D(-d), d) for d in range(1, 360)]
 ALL_LOG.append(row('F1', D(0), 9000, 'No'))
 ALL_LOG.append(row('F2', D(1), 9001, 'Yes'))   # planned tomorrow
+DAYS = [dict(date=D(-n), budget=2000, eaten=1800, ex=0, done=True, water=0) for n in (500, 100, 5)]
 EX = [dict(date=D(-d), name='Bike ride', min=45, cal=400, source='Apple Watch', id=f'AW{d}', pl='', es='') for d in range(3, 300, 7)]
 
 S = dict(mode='new', stamp='S1', calls=[], synclog=[], batches=[], fail_job=None, food_n=100)
@@ -26,7 +27,7 @@ def profile():
     return {'Person': 'Josh', 'Birthday': '1975-06-01', 'Sex': 'Male', 'Height (in)': 70, 'Weekly goal (lb/week)': -0.5, 'Manual adjustment (cal)': -300,
             'Meal slots': 'Early Snacks, Breakfast, Lunch, Dinner, Snacks', 'Track water': 'No', 'Show target first': 'No'}
 def rest():
-    return dict(profile=profile(), foods=FOODS, meals=[], days=[], body=[dict(date=D(-i), weight=210, fatPct=25, fatLb=52) for i in range(10, 0, -1)], plan=[], serverTime='x')
+    return dict(profile=profile(), foods=FOODS, meals=[], days=DAYS, body=[dict(date=D(-i), weight=210, fatPct=25, fatLb=52) for i in range(10, 0, -1)], plan=[], serverTime='x')
 def strip(rows, keys=('pl', 'es')):
     return [{k: v for k, v in r.items() if k not in keys} for r in rows]
 def fulfill(route, o): route.fulfill(status=200, content_type='application/json', body=json.dumps(o))
@@ -46,13 +47,15 @@ def handle(route, request):
         o = dict(ok=True, api=2, person='Josh', stamp=S['stamp'], **rest(), from_=None)
         o.pop('from_'); o['from'] = frm
         o['t'] = dict(stamp=300, log=1200, foods=800, total=2400)
+        o['days'] = [d for d in DAYS if d['date'] >= frm]
         o['log'] = [r for r in ALL_LOG if r['date'] >= frm]; o['exercise'] = [e for e in EX if e['date'] >= frm]
         o['extras'] = dict(exLib=[dict(ExerciseID='EX1', Activity='Bike ride', **{'Josh cal/min': 9})],
                            coach=[dict(Date=D(0), Time='3:00', Person='Josh', From='Dietitian', Message='Hello from sync', Status='New', EntryID='CN9')],
-                           servings=[dict(FoodID='F1', Unit='Serving', Grams=40, EntryID='S1')], body=[dict(Date=D(-1), **{'Weight (lb)': 209, 'Body fat (%)': 25, 'Fat mass (lb)': 52})])
+                           body=[dict(Date=D(-1), **{'Weight (lb)': 209, 'Body fat (%)': 25, 'Fat mass (lb)': 52})])
         return fulfill(route, o)
     if a == 'history':
-        return fulfill(route, dict(ok=True, api=2, log=[r for r in ALL_LOG if b['from'] <= r['date'] < b['to']], exercise=[e for e in EX if b['from'] <= e['date'] < b['to']]))
+        return fulfill(route, dict(ok=True, api=2, log=[r for r in ALL_LOG if b['from'] <= r['date'] < b['to']], exercise=[e for e in EX if b['from'] <= e['date'] < b['to']],
+                                   days=[d for d in DAYS if b['from'] <= d['date'] < b['to']], servings=[dict(FoodID='F1', Unit='Serving', Grams=40, EntryID='S1')]))
     if a == 'batch':
         S['batches'].append(b['jobs']); res = []
         for j in b['jobs']:
@@ -121,7 +124,10 @@ def run(pw, w, h, tag):
     tom = next(l for l in log if l['id'] == 'L9001'); td = next(l for l in log if l['id'] == 'L9000')
     check(tom.get('planned') is True and td.get('planned') is False, f'{tag}: planned flags from the sheet')
     d = page.evaluate("({c: FL_DEBUG.state.data.coach, x: FL_DEBUG.state.data.exLib, s: FL_DEBUG.state.data.servings, b: FL_DEBUG.state.data.bodyAll})")
-    check(d['c'] and d['c'][0]['msg'] == 'Hello from sync' and d['x'][0]['rate'] == 9 and d['s'][0]['grams'] == 40 and d['b'][0]['weight'] == 209, f'{tag}: extras applied from the one reply')
+    check(d['c'] and d['c'][0]['msg'] == 'Hello from sync' and d['x'][0]['rate'] == 9 and d['b'][0]['weight'] == 209, f'{tag}: extras applied from the one reply')
+    check(d['s'] and d['s'][0]['grams'] == 40, f'{tag}: servings from the daily history call')
+    dd = sorted(x['date'] for x in page.evaluate("FL_DEBUG.state.data.days"))
+    check(dd == sorted(x['date'] for x in DAYS), f'{tag}: days merged (older year kept, history, recent) {dd}')
     S['calls'].clear()
     page.evaluate("FL_DEBUG.refresh(true)"); page.wait_for_timeout(800)
     check('history' not in acts(), f'{tag}: history not fetched again the same day')

@@ -38,7 +38,7 @@ const LOGH = ['Date', 'Time', 'Person', 'FoodID', 'Meal', 'Food', 'Qty', 'Unit',
 const logRows = [LOGH];
 for (let d = 500; d >= -3; d -= 1) for (const p of ['Josh', 'Michelle']) logRows.push([day(-d), '', p, 'F1', 'Breakfast', 'Oatmeal', 1, 'Serving', 150, 5, 4, 27, 3, 'No', `L${p[0]}${d}`, d < 0 ? 'Yes' : '']);
 const daysRows = [['Date', 'Person', 'Budget', 'Eaten', 'Exercise', 'Left', 'Done', 'Water']];
-for (const d of [450, 400, 30, 1]) { const r = daysRows.length + 1; daysRows.push([day(-d), 'Josh', 2000, `=SUMIFS(Log!$I:$I,Log!$A:$A,A${r},Log!$C:$C,B${r})`, 0, 0, 'No', '']); }
+for (const d of [450, 400, 200, 30, 1]) { const r = daysRows.length + 1; daysRows.push([day(-d), 'Josh', 2000, `=SUMIFS(Log!$I:$I,Log!$A:$A,A${r},Log!$C:$C,B${r})`, 0, 0, 'No', '']); }
 const sheets = {
   Log: new Sheet('Log', logRows),
   Exercise: new Sheet('Exercise', [['Date', 'Person', 'Activity', 'Minutes', 'Calories', 'Source', 'EntryID', 'Planned', 'Estimate'], [day(-2), 'Josh', 'Bike ride', 45, 400, 'Apple Watch', 'AW1', 'No', ''], [day(-60), 'Josh', 'Walk', 30, 120, 'Manual', 'X1', '', 'Yes']]),
@@ -82,9 +82,11 @@ check(r.ok && r.api === 2 && r.stamp && r.log.length === 369 && r.log.every(l =>
 const from = ymd(new Date(new Date().getFullYear(), new Date().getMonth() - 1, 1));
 r = call({ action: 'sync', full: true, from });
 check(r.ok && r.from === from && r.log.every(l => l.date >= from) && r.log.some(l => l.pl === 'Yes'), 'sync: log from window with Planned');
-check(r.extras.coach.length === 1 && r.extras.coach[0].Message === 'hi' && r.extras.exLib[0].Activity === 'Bike ride' && r.extras.servings.length === 1 && r.extras.body.length === 1, 'sync: extras, coach filtered to caller');
+check(r.extras.coach.length === 1 && r.extras.coach[0].Message === 'hi' && r.extras.exLib[0].Activity === 'Bike ride' && !r.extras.servings && r.extras.body.length === 1 && r.extras.body[0]['Weight (lb)'] === 209, 'sync: extras (Body from one read, no Servings), coach filtered to caller');
+{ const want = sheets.Log.v.slice(1).filter(x => x[2] === 'Josh' && ymd(x[0]) >= from).length; check(r.log.length === want && want > 0, `sync: bottom-up Log read finds every recent row (${r.log.length}/${want})`); }
+check(r.days.every(d => d.date >= from) && r.days.length === 2, `sync: Days from the window only (${r.days.length})`);
 check(r.exercise.length === 1 && r.exercise[0].pl === 'No', 'sync: exercise window + flags');
-check(r.t && ['stamp', 'log', 'exercise', 'foods', 'days', 'xBody', 'total'].every(k => typeof r.t[k] === 'number'), `sync: server timing ${JSON.stringify(r.t)}`);
+check(r.t && ['stamp', 'log', 'exercise', 'foods', 'days', 'body', 'xCoach', 'total'].every(k => typeof r.t[k] === 'number'), `sync: server timing ${JSON.stringify(r.t)}`);
 const st = r.stamp;
 r = call({ action: 'sync', stamp: st, from });
 check(r.same === true && !r.log, 'sync: same stamp -> same');
@@ -104,6 +106,7 @@ check(!r.same, 'a row added outside the script changes the stamp');
 // history
 r = call({ action: 'history', from: ymd(day(-365)), to: from });
 check(r.ok && r.log.length && r.log.every(l => l.date >= ymd(day(-365)) && l.date < from) && r.log.every(l => l.food === 'F1'), 'history range, caller only');
+check(r.servings.length === 1 && r.days.length === 1 && r.days[0].date < from, `history brings Servings and older Days (${r.days.length})`);
 check(call({ action: 'history' }).ok === false, 'history needs from/to');
 // batch
 const n0 = sheets.Log.getLastRow();

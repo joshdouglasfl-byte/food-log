@@ -161,12 +161,13 @@ function batch_(p) {
   return { ok: true, results };
 }
 // Change stamp: bumped by every write through this script; the tabs' row counts catch rows others add (dietitian, Sheets).
+// tabs whose row count the change check watches (the app's other tabs only change through this script, or wait for the 10-minute full pull)
+const STAMP_TABS = ['Log', 'Exercise', 'Days', 'Body', 'Coach Notes', 'Foods'];
 function markChanged_() { try { PropertiesService.getScriptProperties().setProperty('CHANGED', String(Date.now())); } catch (e) {} }
 function stamp_() {
   const parts = [PropertiesService.getScriptProperties().getProperty('CHANGED') || ''];
-  SpreadsheetApp.getActive().getSheets().forEach(s => {
-    const n = s.getName(); if (n !== 'Sync Log' && n !== 'HAE_Log') parts.push(n + ':' + s.getLastRow());
-  });
+  const ss = SpreadsheetApp.getActive();
+  STAMP_TABS.forEach(n => { const s = ss.getSheetByName(n); parts.push(n + ':' + (s ? s.getLastRow() : '-')); });
   return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, parts.join('|')));
 }
 const isYmd_ = s => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
@@ -180,9 +181,11 @@ function sync_(p) {
   const stamp = stamp_(); T.lap('stamp');
   if (!p.full && p.stamp && p.stamp === stamp) return { ok: true, api: API, same: true, stamp, t: T.total() };
   const from = isYmd_(p.from) ? p.from : ymd_(new Date(new Date().getFullYear(), new Date().getMonth() - 1, 1));
-  const d = data_(p.person, from, null, true, T);
+  const d = data_(p.person, from, null, true, T, true);
   const rd = (tab, k, extra) => { try { return gRead_(Object.assign({ tab, person: p.person }, extra || {})).rows; } catch (e) { return null; } finally { T.lap(k); } };
-  d.extras = { exLib: rd('Exercises', 'xExercises'), coach: rd('Coach Notes', 'xCoach', { limit: 30 }), servings: rd('Servings', 'xServings'), body: rd('Body', 'xBody') };
+  // Body comes from data_'s own read; Servings come with the once-a-day history call
+  d.extras = { exLib: rd('Exercises', 'xExercises'), coach: rd('Coach Notes', 'xCoach', { limit: 30 }), body: d.bodyRows || null };
+  delete d.bodyRows;
   d.from = from; d.stamp = stamp; d.t = T.total();
   return d;
 }
@@ -190,7 +193,15 @@ function sync_(p) {
 function history_(p) {
   if (!isYmd_(p.from) || !isYmd_(p.to)) return { ok: false, error: 'from and to required' };
   const d = data_(p.person, p.from, p.to, false);
-  return { ok: true, api: API, from: p.from, to: p.to, log: d.log, exercise: d.exercise };
+  let servings = null; try { servings = gRead_({ tab: 'Servings', person: p.person }).rows; } catch (e) {}
+  return { ok: true, api: API, from: p.from, to: p.to, log: d.log, exercise: d.exercise, days: days_(p.person, p.from, p.to), servings };
+}
+/** Days rows for a person (all, or from <= date < to; a from without to reads only the recent end of the tab) */
+function days_(person, from, to) {
+  const D = from && !to ? tailRows_(TABS.days, from) : rows_(TABS.days);
+  return D.rows.filter(r => r[1] === person && r[0] instanceof Date && (!from || ymd_(r[0]) >= from) && (!to || ymd_(r[0]) < to)).map(r => ({
+    date: ymd_(r[0]), budget: num_(r[2]), eaten: num_(r[3]), ex: num_(r[4]), done: r[6] === 'Yes', water: num_(r[7])
+  }));
 }
 
 // ---------- archive: Log keeps 13 months, older rows move to Log Archive ----------
@@ -255,6 +266,22 @@ function ymd_(d) { return d instanceof Date ? Utilities.formatDate(d, TZ, 'yyyy-
 // Dates are written as 'yyyy-mm-dd' text, which the sheet parses in its own time zone.
 // (A Date object built here would use the script's time zone and can land on the previous day.)
 function toDate_(s) { return /^\d{4}-\d{2}-\d{2}$/.test(String(s)) ? String(s) : s; }
+/** Rows dated from `from` on, read from the bottom up in chunks (new rows go at the bottom, so recent ones sit at the end).
+ *  Stops once a chunk reaches dates two weeks before `from`; returns {header, rows} in sheet order (caller still filters). */
+const TAIL_CHUNK = 300, TAIL_MARGIN_DAYS = 14;
+function tailRows_(name, from) {
+  const s = sh_(name), last = s.getLastRow(), nc = s.getLastColumn();
+  const header = s.getRange(1, 1, 1, nc).getValues()[0];
+  const stop = new Date(from + 'T00:00:00'); stop.setDate(stop.getDate() - TAIL_MARGIN_DAYS);
+  const stopYmd = ymd_(stop), parts = [];
+  for (let end = last; end >= 2;) {
+    const start = Math.max(2, end - TAIL_CHUNK + 1), v = s.getRange(start, 1, end - start + 1, nc).getValues();
+    parts.unshift(v);
+    if (v.some(r => r[0] instanceof Date && ymd_(r[0]) < stopYmd)) break;
+    end = start - 1;
+  }
+  return { sheet: s, header, rows: [].concat(...parts) };
+}
 function rows_(name) {
   const s = sh_(name); const v = s.getDataRange().getValues();
   const h = v.shift(); return { sheet: s, header: h, rows: v };
@@ -304,14 +331,14 @@ function bootstrap_(person) {
 }
 /** Everything the app shows; Log/Exercise only from <= date (< to, when given). withRest = profile, foods, days etc. too.
  *  Log rows carry pl (Planned), Exercise rows pl and es (Estimate) as written in the sheet. */
-function data_(person, from, to, withRest, T) {
+function data_(person, from, to, withRest, T, recent) {
   if (!person) return { ok: false, error: 'person required' };
   const lap = T ? T.lap : () => {};
   const inRange = r => r[0] instanceof Date && ymd_(r[0]) >= from && (!to || ymd_(r[0]) < to);
   const out = { ok: true, api: API, person };
 
   ensureIdCol_(TABS.log, 'EntryID');
-  const L = rows_(TABS.log), lPl = L.header.indexOf('Planned');
+  const L = recent ? tailRows_(TABS.log, from) : rows_(TABS.log), lPl = L.header.indexOf('Planned');
   out.log = L.rows.filter(r => r[2] === person && inRange(r)).map(r => ({
     date: ymd_(r[0]), time: r[1] instanceof Date ? Utilities.formatDate(r[1], TZ, 'HH:mm') : String(r[1] || ''),
     food: r[3], meal: r[4], name: r[5], qty: num_(r[6]), unit: r[7], cal: num_(r[8]),
@@ -321,7 +348,7 @@ function data_(person, from, to, withRest, T) {
   lap('log');
 
   ensureIdCol_(TABS.exercise, 'EntryID');
-  const E = rows_(TABS.exercise), ePl = E.header.indexOf('Planned'), eEs = E.header.indexOf('Estimate');
+  const E = recent ? tailRows_(TABS.exercise, from) : rows_(TABS.exercise), ePl = E.header.indexOf('Planned'), eEs = E.header.indexOf('Estimate');
   out.exercise = E.rows.filter(r => r[1] === person && inRange(r)).map(r => ({
     date: ymd_(r[0]), name: r[2], min: num_(r[3]), cal: num_(r[4]), source: r[5], id: r[6] || '',
     pl: ePl >= 0 ? String(r[ePl] || '') : '', es: eEs >= 0 ? String(r[eEs] || '') : ''
@@ -345,16 +372,15 @@ function data_(person, from, to, withRest, T) {
   out.meals = M.rows.filter(r => r[0]).map(r => ({ id: r[0], name: r[1], items: r[2], cal: num_(r[3]) }));
   lap('meals');
 
-  const D = rows_(TABS.days);
-  out.days = D.rows.filter(r => r[1] === person && r[0] instanceof Date).map(r => ({
-    date: ymd_(r[0]), budget: num_(r[2]), eaten: num_(r[3]), ex: num_(r[4]), done: r[6] === 'Yes', water: num_(r[7])
-  }));
+  out.days = days_(person, recent ? from : null, null);
   lap('days');
 
   const B = rows_(TABS.body);
   out.body = B.rows.filter(r => r[1] === person && r[0] instanceof Date).slice(-60).map(r => ({
     date: ymd_(r[0]), weight: num_(r[2]), fatPct: num_(r[3]), fatLb: num_(r[4])
   }));
+  if (recent) out.bodyRows = B.rows.filter(r => (String(r[1]).trim() || 'Josh') === person && r.some(x => x !== ''))
+    .map(r => Object.fromEntries(B.header.map((k, i) => [String(k), gOut_(r[i])])));
   lap('body');
 
   const PL = rows_(TABS.plan);
