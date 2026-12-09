@@ -1,6 +1,13 @@
 {
   "entries": [
     {
+      "date": "2026-12-09",
+      "version": "20261209095202",
+      "items": [
+        "Quick changes in a row (like ticking off several items) now save together in one go"
+      ]
+    },
+    {
       "date": "2026-12-08",
       "version": "20261208120258",
       "items": [

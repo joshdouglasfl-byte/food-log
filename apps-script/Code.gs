@@ -173,14 +173,17 @@ const isYmd_ = s => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
 /** sync: {stamp?, full?, from} -> {same: true} when nothing changed since `stamp` (and full isn't asked),
  *  else everything the app shows in one go: bootstrap data with Log/Exercise from `from` on (plus their
  *  Planned/Estimate flags), and the tabs the app used to read one by one (Exercises, Coach Notes, Servings, Body). */
+// section timer: lap('log') records ms since the previous lap into t (sent back so the app can log where the time goes)
+function timer_() { const t = {}, t0 = Date.now(); let last = t0; return { t, lap: k => { const n = Date.now(); t[k] = (t[k] || 0) + n - last; last = n; }, total: () => { t.total = Date.now() - t0; return t; } }; }
 function sync_(p) {
-  const stamp = stamp_();
-  if (!p.full && p.stamp && p.stamp === stamp) return { ok: true, api: API, same: true, stamp };
+  const T = timer_();
+  const stamp = stamp_(); T.lap('stamp');
+  if (!p.full && p.stamp && p.stamp === stamp) return { ok: true, api: API, same: true, stamp, t: T.total() };
   const from = isYmd_(p.from) ? p.from : ymd_(new Date(new Date().getFullYear(), new Date().getMonth() - 1, 1));
-  const d = data_(p.person, from, null, true);
-  const rd = (tab, extra) => { try { return gRead_(Object.assign({ tab, person: p.person }, extra || {})).rows; } catch (e) { return null; } };
-  d.extras = { exLib: rd('Exercises'), coach: rd('Coach Notes', { limit: 30 }), servings: rd('Servings'), body: rd('Body') };
-  d.from = from; d.stamp = stamp;
+  const d = data_(p.person, from, null, true, T);
+  const rd = (tab, k, extra) => { try { return gRead_(Object.assign({ tab, person: p.person }, extra || {})).rows; } catch (e) { return null; } finally { T.lap(k); } };
+  d.extras = { exLib: rd('Exercises', 'xExercises'), coach: rd('Coach Notes', 'xCoach', { limit: 30 }), servings: rd('Servings', 'xServings'), body: rd('Body', 'xBody') };
+  d.from = from; d.stamp = stamp; d.t = T.total();
   return d;
 }
 /** history: {from, to} -> this person's Log and Exercise rows with from <= date < to (the app keeps them on the device) */
@@ -294,14 +297,16 @@ function findRowById_(name, colName, id) {
 function bootstrap_(person) {
   if (!person) return { ok: false, error: 'person required' };
   const since = new Date(); since.setDate(since.getDate() - LOG_DAYS);
-  const d = data_(person, ymd_(since), null, true);
-  d.stamp = stamp_();
+  const T = timer_();
+  const d = data_(person, ymd_(since), null, true, T);
+  d.stamp = stamp_(); T.lap('stamp'); d.t = T.total();
   return d;
 }
 /** Everything the app shows; Log/Exercise only from <= date (< to, when given). withRest = profile, foods, days etc. too.
  *  Log rows carry pl (Planned), Exercise rows pl and es (Estimate) as written in the sheet. */
-function data_(person, from, to, withRest) {
+function data_(person, from, to, withRest, T) {
   if (!person) return { ok: false, error: 'person required' };
+  const lap = T ? T.lap : () => {};
   const inRange = r => r[0] instanceof Date && ymd_(r[0]) >= from && (!to || ymd_(r[0]) < to);
   const out = { ok: true, api: API, person };
 
@@ -313,6 +318,7 @@ function data_(person, from, to, withRest) {
     pro: num_(r[9]), fib: num_(r[10]), carb: num_(r[11]), fat: num_(r[12]), est: r[13] === 'Yes', id: r[14] || '',
     pl: lPl >= 0 ? String(r[lPl] || '') : ''
   }));
+  lap('log');
 
   ensureIdCol_(TABS.exercise, 'EntryID');
   const E = rows_(TABS.exercise), ePl = E.header.indexOf('Planned'), eEs = E.header.indexOf('Estimate');
@@ -320,35 +326,42 @@ function data_(person, from, to, withRest) {
     date: ymd_(r[0]), name: r[2], min: num_(r[3]), cal: num_(r[4]), source: r[5], id: r[6] || '',
     pl: ePl >= 0 ? String(r[ePl] || '') : '', es: eEs >= 0 ? String(r[eEs] || '') : ''
   }));
+  lap('exercise');
   if (!withRest) return out;
 
   const P = rows_(TABS.profiles);
   const pr = P.rows.find(r => r[0] === person);
   out.profile = pr ? Object.fromEntries(P.header.map((h, i) => [h, h === 'Birthday' ? ymd_(pr[i]) : pr[i]])) : null;
+  lap('profiles');
 
   const F = rows_(TABS.foods);
   out.foods = F.rows.filter(r => r[0]).map(r => ({
     id: r[0], name: r[1], brand: r[2], unit: r[3], per: Number(r[4]) || 1, cal: Number(r[5]) || 0,
     pro: num_(r[6]), fib: num_(r[7]), carb: num_(r[8]), fat: num_(r[9]), barcode: r[10], est: r[12] === 'Yes'
   }));
+  lap('foods');
 
   const M = rows_(TABS.meals);
   out.meals = M.rows.filter(r => r[0]).map(r => ({ id: r[0], name: r[1], items: r[2], cal: num_(r[3]) }));
+  lap('meals');
 
   const D = rows_(TABS.days);
   out.days = D.rows.filter(r => r[1] === person && r[0] instanceof Date).map(r => ({
     date: ymd_(r[0]), budget: num_(r[2]), eaten: num_(r[3]), ex: num_(r[4]), done: r[6] === 'Yes', water: num_(r[7])
   }));
+  lap('days');
 
   const B = rows_(TABS.body);
   out.body = B.rows.filter(r => r[1] === person && r[0] instanceof Date).slice(-60).map(r => ({
     date: ymd_(r[0]), weight: num_(r[2]), fatPct: num_(r[3]), fatLb: num_(r[4])
   }));
+  lap('body');
 
   const PL = rows_(TABS.plan);
   out.plan = PL.rows.filter(r => r[1] === person && r[0] instanceof Date).map(r => ({
     date: ymd_(r[0]), target: num_(r[2]), meals: r[3], notes: r[4]
   }));
+  lap('plan');
   out.serverTime = new Date().toISOString();
   return out;
 }
@@ -686,13 +699,18 @@ function gAppend_(p) {
   if (h.indexOf('Person') >= 0) rows.forEach(o => { o.Person = p.person; });   // per-person tab: always the caller
   const ic = gIdCol_(h);
   const have = ic >= 0 && s.getLastRow() > 1 ? new Set(s.getRange(2, ic + 1, s.getLastRow() - 1, 1).getValues().flat().map(String)) : new Set();
-  let r = s.getLastRow() + 1, added = 0;
+  // one write for all new rows (was a write per row), then date formats per column
+  const start = s.getLastRow() + 1, out = [];
   rows.forEach(o => {
     if (ic >= 0 && o[h[ic]] && have.has(String(o[h[ic]]))) return;
-    s.getRange(r, 1, 1, h.length).setValues([h.map(k => gCell_(o[k], r))]);
-    h.forEach((k, i) => { if (/^\d{4}-\d{2}-\d{2}$/.test(String(o[k] || ''))) s.getRange(r, i + 1).setNumberFormat('yyyy-mm-dd'); });
-    r++; added++;
+    if (ic >= 0 && o[h[ic]]) have.add(String(o[h[ic]]));
+    out.push(h.map(k => gCell_(o[k], start + out.length)));
   });
+  const added = out.length;
+  if (added) {
+    s.getRange(start, 1, added, h.length).setValues(out);
+    h.forEach((k, i) => { if (rows.some(o => /^\d{4}-\d{2}-\d{2}$/.test(String(o[k] || '')))) s.getRange(start, i + 1, added, 1).setNumberFormat('yyyy-mm-dd'); });
+  }
   if (p.tab === 'Sync Log' && s.getLastRow() - 1 > SYNC_LOG_MAX) s.deleteRows(2, s.getLastRow() - 1 - SYNC_LOG_MAX);
   return { ok: true, added };
 }

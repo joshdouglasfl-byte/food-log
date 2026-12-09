@@ -45,6 +45,7 @@ def handle(route, request):
         frm = b['from']
         o = dict(ok=True, api=2, person='Josh', stamp=S['stamp'], **rest(), from_=None)
         o.pop('from_'); o['from'] = frm
+        o['t'] = dict(stamp=300, log=1200, foods=800, total=2400)
         o['log'] = [r for r in ALL_LOG if r['date'] >= frm]; o['exercise'] = [e for e in EX if e['date'] >= frm]
         o['extras'] = dict(exLib=[dict(ExerciseID='EX1', Activity='Bike ride', **{'Josh cal/min': 9})],
                            coach=[dict(Date=D(0), Time='3:00', Person='Josh', From='Dietitian', Message='Hello from sync', Status='New', EntryID='CN9')],
@@ -175,6 +176,17 @@ def run(pw, w, h, tag):
     page.evaluate("FL_DEBUG.flush()"); page.wait_for_timeout(500)
     check(not page.evaluate("FL_DEBUG.state.queue.length"), f'{tag}: retried and cleared')
 
+    # ---- quick taps go out together (saves wait a moment before sending)
+    S['calls'].clear(); S['batches'].clear()
+    page.evaluate("""(() => { for (let i = 0; i < 3; i++) FL_DEBUG.enqueue('setDay', {date: '%s', water: i}); })()""" % D(0))
+    page.wait_for_timeout(300)
+    check(not S['batches'] and not [c for c in S['calls'] if c['action'] == 'setDay'], f'{tag}: saves wait a moment')
+    page.wait_for_timeout(1200)
+    check(len(S['batches']) == 1 and len(S['batches'][0]) == 3, f'{tag}: three quick taps sent as one batch {[len(b) for b in S["batches"]]}')
+    # ---- server timing reaches the Sync Log
+    S['synclog'].clear(); page.evaluate("FL_DEBUG.refresh(true)"); page.wait_for_timeout(1200)
+    srow = next((r for r in S['synclog'] if r.get('Kind') == 'full' and r.get('Trigger') == 'manual'), {})
+    check(srow.get('Server ms') == 2400 and 'log 1200' in srow.get('Server parts', ''), f'{tag}: server timing logged {srow.get("Server ms")!r} {srow.get("Server parts")!r}')
     # ---- script rolled back: falls back to bootstrap and one-at-a-time
     S['mode'] = 'old'; S['calls'].clear()
     page.evaluate("FL_DEBUG.refresh(true)"); page.wait_for_timeout(1200)

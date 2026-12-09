@@ -240,7 +240,7 @@ def run(pw, w, h, tag):
     lbl = page.inner_text('[data-m=wzapplygo]')
     check('5 days' in lbl, f'[{tag}] apply covers tomorrow + 2 weekdays x 2 weeks: {lbl!r}')
     plan_n = ev('() => FL_DEBUG.wiz().items.reduce((a, i) => a + (i.sub ? i.sub.length : 1), 0)')
-    page.click('[data-m=wzapplygo]'); page.wait_for_timeout(300)
+    page.click('[data-m=wzapplygo]'); page.wait_for_timeout(1500)
     adds = [c for c in CALLS if c.get('action') == 'addLog']
     dates = sorted({e['date'] for c in adds for e in c['entries']})
     check(len(dates) == 5, f'[{tag}] wrote planned rows on 5 dates {dates}')
@@ -251,20 +251,20 @@ def run(pw, w, h, tag):
     ups = [c for c in CALLS if c.get('action') == 'update' and c.get('tab') == 'Log' and c['values'].get('Planned') == 'Yes']
     check(len(ups) == sum(len(c['entries']) for c in adds), f'[{tag}] every applied row is marked Planned = Yes ({len(ups)})')
     # applying again without replace leaves those slots alone
-    CALLS.clear(); page.click('[data-wzact=apply]'); page.wait_for_selector('[data-m=wzapplygo]'); page.click('[data-m=wzapplygo]'); page.wait_for_timeout(200)
+    CALLS.clear(); page.click('[data-wzact=apply]'); page.wait_for_selector('[data-m=wzapplygo]'); page.click('[data-m=wzapplygo]'); page.wait_for_timeout(1500)
     check(not [c for c in CALLS if c.get('action') == 'addLog'], f'[{tag}] re-apply does not touch slots that already have food')
-    CALLS.clear(); page.click('[data-wzact=apply]'); page.wait_for_selector('[data-m=wzapplygo]'); page.click('[data-m=wzrep]'); page.click('[data-m=wzapplygo]'); page.wait_for_timeout(200)
+    CALLS.clear(); page.click('[data-wzact=apply]'); page.wait_for_selector('[data-m=wzapplygo]'); page.click('[data-m=wzrep]'); page.click('[data-m=wzapplygo]'); page.wait_for_timeout(1500)
     dels = [c for c in CALLS if c.get('action') == 'deleteLog']; adds = [c for c in CALLS if c.get('action') == 'addLog']
     check(dels and adds, f'[{tag}] replace swaps planned food ({len(dels)} deleted, {sum(len(c["entries"]) for c in adds)} added)')
     # today: eaten breakfast is never replaced
     page.click('[data-wzact=clear]'); page.fill('#wzdate', D(0)); page.dispatch_event('#wzdate', 'change'); page.wait_for_timeout(80)
     page.click('[data-wzadd=Breakfast]'); page.wait_for_selector('#q'); page.fill('#q', 'eggs'); page.wait_for_timeout(350)
     page.locator('[data-food=F4]').click(); page.click('[data-m=foodsave]'); page.wait_for_timeout(80)
-    CALLS.clear(); page.click('[data-wzact=apply]'); page.wait_for_selector('[data-m=wzapplygo]'); page.click('[data-m=wzrep]'); page.click('[data-m=wzapplygo]'); page.wait_for_timeout(200)
+    CALLS.clear(); page.click('[data-wzact=apply]'); page.wait_for_selector('[data-m=wzapplygo]'); page.click('[data-m=wzrep]'); page.click('[data-m=wzapplygo]'); page.wait_for_timeout(1500)
     check(not [c for c in CALLS if c.get('action') in ('addLog', 'deleteLog')], f'[{tag}] eaten breakfast today is never replaced')
     # --- save plan ---
     page.click('[data-wzact=wand]'); page.wait_for_timeout(120)
-    CALLS.clear(); page.click('[data-wzact=save]'); page.wait_for_selector('#wzname'); page.fill('#wzname', 'High-protein weekday'); page.click('[data-m=wzsavego]'); page.wait_for_timeout(200)
+    CALLS.clear(); page.click('[data-wzact=save]'); page.wait_for_selector('#wzname'); page.fill('#wzname', 'High-protein weekday'); page.click('[data-m=wzsavego]'); page.wait_for_timeout(1500)
     ap = [c for c in CALLS if c.get('action') == 'append' and c.get('tab') == 'Day Plans']
     ok = bool(ap) and ap[0]['rows'][0]['Person'] == 'Josh' and ap[0]['headers'][0] == 'PlanID'
     items = json.loads(ap[0]['rows'][0]['Items (JSON)']) if ap else []

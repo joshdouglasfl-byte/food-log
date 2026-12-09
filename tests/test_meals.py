@@ -137,7 +137,7 @@ def run(pw, w, h, tag):
     check('McDouble' in page.locator('.sheet').inner_text(), f'{tag}: tapping a found saved meal opens it')
     check(page.locator('[data-m=mealsaveplan]').count() == 1, f'{tag}: "Add as not eaten yet" offered for today')
     page.screenshot(path=f'{OUT}/meals_{tag}_mealsheet.png')
-    CALLS.clear(); page.click('[data-m=mealsaveplan]'); page.wait_for_timeout(600)
+    CALLS.clear(); page.click('[data-m=mealsaveplan]'); page.wait_for_timeout(1500)
     added = [c for c in CALLS if c.get('action') == 'addLog']
     ids = [e['id'] for c in added for e in c['entries']]
     pl = [c for c in CALLS if c.get('action') == 'update' and c.get('tab') == 'Log' and c['values'].get('Planned') == 'Yes' and c['id'] in ids]

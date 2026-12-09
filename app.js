@@ -72,9 +72,14 @@
   const inflight = new Set();
   const NET_ERR = /fetch|network|load failed|abort|timed out|offline/i;
   const readStale = g => g !== editGen || state.queue.length > 0;
-  function enqueue(action, body, opt) { editGen++; state.queue.push({ action, body, qid: uid('q'), ...(opt && opt.optional ? { optional: true } : {}) }); save('queue', state.queue); flush(); }
+  // saves wait a moment (SAVE_WAIT) so a burst of taps goes out as one batch; hiding the app or a sync sends them at once
+  const SAVE_WAIT = 800;
+  let saveT = null;
+  function enqueue(action, body, opt) { editGen++; state.queue.push({ action, body, qid: uid('q'), ...(opt && opt.optional ? { optional: true } : {}) }); save('queue', state.queue);
+    clearTimeout(saveT); saveT = setTimeout(flush, SAVE_WAIT); renderSync(); }
   let flushP = null;
   function flush() {
+    clearTimeout(saveT);
     if (state.syncing) return flushP;
     if (!state.queue.length) return Promise.resolve();
     flushP = flushNow(); return flushP;
@@ -194,6 +199,7 @@
         else throw err;
       }
       rec.down = Math.round(performance.now() - td);
+      if (j.t) rec.srv = j.t;   // the script's own timing per section
       if (j.person && j.person !== PERSON) throw new Error(`this page's key belongs to ${j.person}; open ${PERSON}'s own setup link`);
       if ((j.api || 0) >= 2) setApi(j.api);
       if (j.stamp) save('stamp', j.stamp);
@@ -287,7 +293,8 @@
     try {
       const buf = load('syncTimes', []).slice(0, 200); if (!buf.length) return;
       const rows = buf.map(r => ({ EntryID: r.id, Date: r.date, Time: r.time, Person: PERSON, Device: r.dev, Trigger: r.why, Kind: r.kind, Script: r.script || '',
-        'Save ms': r.save || 0, 'Download ms': r.down || 0, 'Extras ms': r.extras || 0, 'Total ms': r.total || 0, 'Changes sent': r.sent || 0, Requests: r.reqs || 0, Result: String(r.result || 'ok').slice(0, 200) }));
+        'Save ms': r.save || 0, 'Download ms': r.down || 0, 'Extras ms': r.extras || 0, 'Total ms': r.total || 0, 'Changes sent': r.sent || 0, Requests: r.reqs || 0, Result: String(r.result || 'ok').slice(0, 200),
+        'Server ms': r.srv ? r.srv.total || 0 : '', 'Server parts': r.srv ? Object.entries(r.srv).filter(([k]) => k !== 'total').map(([k, v]) => `${k} ${v}`).join(', ') : '' }));
       await api('append', { tab: 'Sync Log', headers: Object.keys(rows[0]), rows }, 45000);
       const sent = new Set(buf.map(r => r.id));
       save('syncTimes', load('syncTimes', []).filter(r => !sent.has(r.id)));
@@ -2582,5 +2589,5 @@
   window.addEventListener('pagehide', () => flush());
   // while the app is open, quietly check every minute for changes made on another device
   setInterval(() => { if (!document.hidden && !state.fetching && !state.syncing) refresh(false, 'auto'); }, 60000);
-  window.FL_DEBUG = { state, refresh, flush, I, suggestions, rewards, wiz, wzCands, wzWand, wzTotals, wzTargets, wzEval };
+  window.FL_DEBUG = { state, refresh, flush, enqueue, I, suggestions, rewards, wiz, wzCands, wzWand, wzTotals, wzTargets, wzEval };
 })();
