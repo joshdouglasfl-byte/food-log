@@ -279,7 +279,19 @@ function out_(o) {
 
 // ---------- helpers ----------
 function sh_(name) { return SpreadsheetApp.getActive().getSheetByName(name); }
-function ymd_(d) { return d instanceof Date ? Utilities.formatDate(d, TZ, 'yyyy-MM-dd') : String(d || ''); }
+// Day of a date as yyyy-MM-dd. Utilities.formatDate is slow (it was ~2.5 s of a sync over a few thousand rows),
+// so days from batchRead_ (noon UTC) are formatted in plain JS, and every result is cached per timestamp.
+const ymdCache_ = {};
+const pad2_ = n => (n < 10 ? '0' : '') + n;
+function ymd_(d) {
+  if (!(d instanceof Date)) return String(d || '');
+  const t = d.getTime(); let s = ymdCache_[t];
+  if (s) return s;
+  if (d.getUTCHours() === 12 && !d.getUTCMinutes() && !d.getUTCSeconds() && !d.getUTCMilliseconds())
+    s = d.getUTCFullYear() + '-' + pad2_(d.getUTCMonth() + 1) + '-' + pad2_(d.getUTCDate());
+  else s = Utilities.formatDate(d, TZ, 'yyyy-MM-dd');
+  return (ymdCache_[t] = s);
+}
 // Dates are written as 'yyyy-mm-dd' text, which the sheet parses in its own time zone.
 // (A Date object built here would use the script's time zone and can land on the previous day.)
 function toDate_(s) { return /^\d{4}-\d{2}-\d{2}$/.test(String(s)) ? String(s) : s; }

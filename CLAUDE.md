@@ -207,3 +207,5 @@ Josh: syncing felt slower (the 2026-12-02/05 changes made it more visible). He a
 - `stamp_` counts column A of `STAMP_TABS` in one batchGet (majorDimension COLUMNS) when the service is on.
 - `authorizeSheets()` (run once from the editor) triggers the permission prompt for the new scope.
 - Test: `tests/test_code_gs.js` mocks `Sheets.Spreadsheets.Values.batchGet` and checks one-call output equals the per-tab output for every field.
+- First one-call sync (Josh iPhone 2026-12-10 14:22): read 436 ms for every tab, but mapping took log 813, exercise 1797, days 497, body 512 ms: `Utilities.formatDate` in `ymd_` per row. Download was 19 s against 4.3 s script (first call after the deploy).
+- Fix (needs one more redeploy): `ymd_` formats noon-UTC days in plain JS and caches every result per timestamp (`ymdCache_`).
