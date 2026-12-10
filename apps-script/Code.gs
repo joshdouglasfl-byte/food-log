@@ -761,7 +761,7 @@ function gCell_(v, r) {
 }
 function gOut_(v) {
   if (!(v instanceof Date)) return v;
-  if (v.getUTCHours() === 12 && !v.getUTCMinutes() && !v.getUTCSeconds() && !v.getUTCMilliseconds()) return Utilities.formatDate(v, 'UTC', 'yyyy-MM-dd');   // a day from batchRead_
+  if (v.getUTCHours() === 12 && !v.getUTCMinutes() && !v.getUTCSeconds() && !v.getUTCMilliseconds()) return ymd_(v);   // a day from batchRead_ (fast path in ymd_)
   return v.getHours() || v.getMinutes() ? Utilities.formatDate(v, TZ, "yyyy-MM-dd'T'HH:mm") : ymd_(v);
 }
 
