@@ -121,6 +121,32 @@ check(r.results[0].ok === false, 'batch refuses haeWorkouts');
 r = call({ action: 'batch', jobs: [{ action: 'append', body: { tab: 'Sync Log', rows: [{ EntryID: 'S2' }] } }] });
 check(r.results[0].ok, 'batch append to an allowed tab');
 
+// one-call reads (Sheets advanced service) give the same data as per-tab reads
+{
+  const strip = o => JSON.parse(JSON.stringify(o, (k, v) => (k === 't' || k === 'stamp' || k === 'serverTime') ? undefined : v));
+  const a1 = strip(call({ action: 'sync', full: true, from })), h1 = strip(call({ action: 'history', from: ymd(day(-365)), to: from }));
+  ss.getId = () => 'SHEET';
+  const toSerial = v => v instanceof CDate ? (Date.UTC(v.getFullYear(), v.getMonth(), v.getDate()) / 86400000 + 25569) : v;
+  let calls = 0;
+  ctx.Sheets = { Spreadsheets: { Values: { batchGet: (id, o) => { calls++; return { valueRanges: o.ranges.map(r => {
+    const m = r.match(/^'(.+)'(?:!A:A)?$/), name = m[1].replace(/''/g, "'"), sh = sheets[name];
+    if (!sh) throw new Error('no tab ' + name);
+    const n = sh.getLastRow(), vals = sh.getDataRange().getValues().slice(0, n).map(row => { const out = row.map(toSerial); while (out.length && out[out.length - 1] === '') out.pop(); return out; });
+    if (/!A:A$/.test(r)) return { values: [vals.map(x => x[0]).filter((x, i) => x !== undefined && x !== '' )] };
+    return { values: vals };
+  }) }; } } } };
+  calls = 0;
+  const b1raw = call({ action: 'sync', full: true, from });
+  check(calls === 2 && b1raw.t.oneCall === 1, `sync with the Sheets service: ${calls} calls (stamp + data)`);
+  const b1 = strip(b1raw), d1 = strip(call({ action: 'history', from: ymd(day(-365)), to: from }));
+  for (const k of ['log', 'exercise', 'days', 'foods', 'meals', 'profile', 'body', 'plan', 'extras']) check(JSON.stringify(b1[k]) === JSON.stringify(a1[k]), `one call matches per-tab reads: ${k}` + (JSON.stringify(b1[k]) === JSON.stringify(a1[k]) ? '' : `\n   ${JSON.stringify(a1[k]).slice(0, 300)}\n   ${JSON.stringify(b1[k]).slice(0, 300)}`));
+  for (const k of ['log', 'exercise', 'days', 'servings']) check(JSON.stringify(d1[k]) === JSON.stringify(h1[k]), `history one call matches: ${k}`);
+  const s1 = call({ action: 'sync', full: true, from }).stamp;
+  check(call({ action: 'sync', stamp: s1, from }).same === true, 'stamp from one call is stable');
+  sheets.Log.v.push([day(0), '', 'Josh', 'F1', 'Lunch', 'Oatmeal', 1, 'Serving', 150, 5, 4, 27, 3, 'No', 'LY', '']);
+  check(!call({ action: 'sync', stamp: s1, from }).same, 'stamp from one call sees a new row');
+  delete ctx.Sheets;
+}
 // archive
 const cutoff = ymd(new Date(new Date().getFullYear(), new Date().getMonth() - 12, 1));
 const before = sheets.Log.v.slice(1), oldN = before.filter(x => x[0] instanceof CDate && ymd(x[0]) < cutoff).length;

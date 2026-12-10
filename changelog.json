@@ -1,6 +1,13 @@
 {
   "entries": [
     {
+      "date": "2026-12-10",
+      "version": "20261210110954",
+      "items": [
+        "Faster syncing once the sheet script is updated: it now reads everything it needs in one go instead of a dozen separate reads"
+      ]
+    },
+    {
       "date": "2026-12-09",
       "version": "20261209100555",
       "items": [

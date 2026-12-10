@@ -199,3 +199,11 @@ Josh: syncing felt slower (the 2026-12-02/05 changes made it more visible). He a
   3. `STAMP_TABS` = Log, Exercise, Days, Body, Coach Notes, Foods (was every tab).
   4. Body read once: `data_` builds `bodyRows` (generic row objects) for `extras.body`.
   5. Servings moved from sync extras to `history` (once a day); a new serving size can take a day to reach another device (its own device has it at once).
+
+## One-call reads (2026-12-10; needs the Sheets service + one redeploy)
+- After the trims (Dec 9 PM): full syncs ~5.8 s script (Michelle) / 5.8-7.2 s (Josh), each per-tab read costing ~0.15-0.8 s regardless of size, plus 1.5-3.5 s per call of web-app overhead; bottom-up Log read was slower (3-4 calls). Josh chose both fixes.
+- Log is read in one go again (no `tailRows_`), and `ensureIdCol_` is no longer called on reads (EntryID columns exist; writes still ensure them).
+- `batchRead_(names)`: Advanced Service "Google Sheets API" (identifier `Sheets`) `Values.batchGet`, UNFORMATTED_VALUE + SERIAL_NUMBER, all tabs in one call. Date-like headers (`Date`, `... date`, `Birthday`, `Updated`) become noon-UTC Dates (`serialDate_`, so `ymd_` works in any TZ; `gOut_` prints them as plain days); `Time` fractions become "HH:mm". Rows padded to the widest row. `src_(names, from)` gives tabs from the batch, else falls back to per-tab reads (tail for Exercise/Days) when the service is off. sync reads DATA_TABS + Exercises + Coach Notes in one call; history reads Log, Exercise, Days, Servings in one call. `objRows_` replaces gRead_ for the extras. Server parts gain `read` (the batch) and `oneCall` 1/0.
+- `stamp_` counts column A of `STAMP_TABS` in one batchGet (majorDimension COLUMNS) when the service is on.
+- `authorizeSheets()` (run once from the editor) triggers the permission prompt for the new scope.
+- Test: `tests/test_code_gs.js` mocks `Sheets.Spreadsheets.Values.batchGet` and checks one-call output equals the per-tab output for every field.
