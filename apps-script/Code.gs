@@ -479,15 +479,31 @@ function num_(v) { return v === '' || v === null || v === undefined || isNaN(Num
 
 // ---------- days ----------
 /** Make sure a Days row exists for person+date; returns its 1-based row. */
-let DAYS_ = null;   // this request's Days A:B values (one read; rows added here are appended to it)
+let DAYS_ = null;   // this request's Days A:B (one read; rows added here are appended to it)
+/** Days A:B as [day number, person] rows: one Sheets-service call with dates as plain serial numbers (no slow
+ *  date formatting); without the service, getValues with each date turned into the same day number. */
+function daysKeys_(s) {
+  const n = Math.max(s.getLastRow() - 1, 1);
+  if (typeof Sheets !== 'undefined') {
+    try {
+      const res = Sheets.Spreadsheets.Values.get(SpreadsheetApp.getActive().getId(), "'" + TABS.days + "'!A2:B" + (n + 1),
+        { valueRenderOption: 'UNFORMATTED_VALUE', dateTimeRenderOption: 'SERIAL_NUMBER' });
+      const v = res.values || [], out = new Array(n);
+      for (let i = 0; i < n; i++) { const r = v[i] || []; out[i] = [typeof r[0] === 'number' ? Math.floor(r[0]) : null, r[1] || '']; }
+      return out;
+    } catch (e) {}
+  }
+  return s.getRange(2, 1, n, 2).getValues().map(r => [r[0] instanceof Date ? daySerial_(ymd_(r[0])) : null, r[1]]);
+}
+const daySerial_ = ymd => { const m = String(ymd).match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000 + 25569 : null; };
 function ensureDay_(person, date, budget) {
   const s = sh_(TABS.days);
-  const v = DAYS_ || (DAYS_ = s.getRange(2, 1, Math.max(s.getLastRow() - 1, 1), 2).getValues());
+  const v = DAYS_ || (DAYS_ = daysKeys_(s)), want = daySerial_(date);
   for (let i = v.length - 1; i >= 0; i--) {   // recent days sit at the bottom, so this usually stops early
-    if (ymd_(v[i][0]) === date && v[i][1] === person) return i + 2;
+    if (v[i][0] === want && v[i][1] === person) return i + 2;
   }
   const r = s.getLastRow() + 1;
-  v[r - 2] = [toDate_(date), person];
+  v[r - 2] = [want, person];
   const b = budget || lastBudget_(person);
   s.getRange(r, 1, 1, 8).setValues([[toDate_(date), person, b,
     `=SUMIFS(Log!$I:$I,Log!$A:$A,A${r},Log!$C:$C,B${r})`,
@@ -526,7 +542,9 @@ function addLog_(p) {
   if (!vals.length) return { ok: true, ids };
   // skip entries already written (retries from the offline queue)
   lap_('aHeader');
-  const existing = tabIdx_(s).rows;
+  // the row index when this request already built it (a batch), else just the ID column (cheaper than the whole tab)
+  const existing = IDX_[TABS.log] ? IDX_[TABS.log].rows
+    : new Set(s.getRange(2, c, Math.max(s.getLastRow() - 1, 1), 1).getValues().flat().filter(String).map(String));
   lap_('aIds');
   const fresh = vals.filter(r => !existing.has(String(r[r.length - 1])));
   if (fresh.length) {

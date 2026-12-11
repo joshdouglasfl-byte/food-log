@@ -163,12 +163,24 @@ check(r.results[0].ok, 'batch append to an allowed tab');
     if (/!A:A$/.test(r)) return { values: [vals.map(x => x[0]).filter((x, i) => x !== undefined && x !== '' )] };
     return { values: vals };
   }) }; } } } };
+  ctx.Sheets.Spreadsheets.Values.get = (id, range, o) => {
+    const m = range.match(/^'(.+)'!A2:B(\d+)$/), sh = sheets[m[1]], n = +m[2];
+    return { values: sh.v.slice(1, n).map(r => [toSerial(r[0]), r[1]]) };
+  };
   calls = 0;
   const b1raw = call({ action: 'sync', full: true, from });
   check(calls === 2 && b1raw.t.oneCall === 1, `sync with the Sheets service: ${calls} calls (stamp + data)`);
   const b1 = strip(b1raw), d1 = strip(call({ action: 'history', from: ymd(day(-365)), to: from }));
   for (const k of ['log', 'exercise', 'days', 'foods', 'meals', 'profile', 'body', 'plan', 'extras']) check(JSON.stringify(b1[k]) === JSON.stringify(a1[k]), `one call matches per-tab reads: ${k}` + (JSON.stringify(b1[k]) === JSON.stringify(a1[k]) ? '' : `\n   ${JSON.stringify(a1[k]).slice(0, 300)}\n   ${JSON.stringify(b1[k]).slice(0, 300)}`));
   for (const k of ['log', 'exercise', 'days', 'servings']) check(JSON.stringify(d1[k]) === JSON.stringify(h1[k]), `history one call matches: ${k}`);
+  {
+    const d0 = sheets.Days.getLastRow();
+    call({ action: 'addLog', entries: [{ date: ymd(day(-1)), meal: 'Snacks', name: 'S1', qty: 1, unit: 'Each', cal: 1, id: 'SV1' }] });
+    check(sheets.Days.getLastRow() === d0, 'Sheets service: an existing day is found (no new Days row)');
+    call({ action: 'addLog', entries: [{ date: ymd(day(9)), meal: 'Snacks', name: 'S2', qty: 1, unit: 'Each', cal: 1, id: 'SV2' }] });
+    call({ action: 'addLog', entries: [{ date: ymd(day(9)), meal: 'Lunch', name: 'S3', qty: 1, unit: 'Each', cal: 1, id: 'SV3' }] });
+    check(sheets.Days.getLastRow() === d0 + 1, 'Sheets service: a new day gets one Days row');
+  }
   const s1 = call({ action: 'sync', full: true, from }).stamp;
   check(call({ action: 'sync', stamp: s1, from }).same === true, 'stamp from one call is stable');
   sheets.Log.v.push([day(0), '', 'Josh', 'F1', 'Lunch', 'Oatmeal', 1, 'Serving', 150, 5, 4, 27, 3, 'No', 'LY', '']);
