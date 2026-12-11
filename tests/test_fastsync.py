@@ -187,7 +187,9 @@ def run(pw, w, h, tag):
     page.evaluate("""(() => { for (let i = 0; i < 3; i++) FL_DEBUG.enqueue('setDay', {date: '%s', water: i}); })()""" % D(0))
     page.wait_for_timeout(300)
     check(not S['batches'] and not [c for c in S['calls'] if c['action'] == 'setDay'], f'{tag}: saves wait a moment')
-    page.wait_for_timeout(1200)
+    page.wait_for_timeout(1000)
+    check(not S['batches'], f'{tag}: still waiting at 1.3 s')
+    page.wait_for_timeout(1700)
     check(len(S['batches']) == 1 and len(S['batches'][0]) == 3, f'{tag}: three quick taps sent as one batch {[len(b) for b in S["batches"]]}')
     sv = [r for r in (LS(page, 'syncTimes') or []) if r.get('kind') == 'save']
     check(sv and sv[-1].get('srv', {}).get('total') == 400 and sv[-1]['srv'].get('jsetDay') == 300, f'{tag}: save keeps the script timing {sv[-1:]!r}')

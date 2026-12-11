@@ -129,17 +129,17 @@ def run(pw, w, h, tag):
     page.locator('.entry', has_text='Turkey Sandwich').first.locator('.nm').click(); page.wait_for_timeout(250)
     check(page.locator('#ebrand').input_value() == '', f'{tag}: empty brand when unknown')
     page.fill('#ebrand', "mcdonald's"); page.screenshot(path=f'{OUT}/brand_{tag}_edit.png')
-    page.click('[data-m=entrysave]'); page.wait_for_timeout(1500)
+    page.click('[data-m=entrysave]'); page.wait_for_timeout(2600)
     e = page.locator('.entry', has_text='Turkey Sandwich').first
     check(e.locator('.brand').count() and e.locator('.brand').inner_text() == "McDonald's", f'{tag}: chip shows on day log after save')
     ups = [c for c in CALLS if c.get('action') == 'update' and c.get('tab') == 'Foods']
     check(ups and ups[-1]['id'] == 'F7' and ups[-1]['values'] == {'Brand / restaurant': "McDonald's"}, f'{tag}: Foods update sent {ups[-1:] }')
     # clear it again
-    e.locator('.nm').click(); page.wait_for_timeout(250); page.fill('#ebrand', ''); page.click('[data-m=entrysave]'); page.wait_for_timeout(1500)
+    e.locator('.nm').click(); page.wait_for_timeout(250); page.fill('#ebrand', ''); page.click('[data-m=entrysave]'); page.wait_for_timeout(2600)
     check(page.locator('.entry', has_text='Turkey Sandwich').first.locator('.brand').count() == 0, f'{tag}: brand cleared')
     # no-change save sends no Foods update
     n = len([c for c in CALLS if c.get('tab') == 'Foods'])
-    page.locator('.entry', has_text='Oatmeal').first.locator('.nm').click(); page.wait_for_timeout(250); page.click('[data-m=entrysave]'); page.wait_for_timeout(1200)
+    page.locator('.entry', has_text='Oatmeal').first.locator('.nm').click(); page.wait_for_timeout(250); page.click('[data-m=entrysave]'); page.wait_for_timeout(2600)
     check(len([c for c in CALLS if c.get('tab') == 'Foods']) == n, f'{tag}: unchanged brand sends nothing')
     check(not errs, f'{tag}: no page errors {errs[:2]}')
     br.close()

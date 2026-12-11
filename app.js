@@ -73,7 +73,7 @@
   const NET_ERR = /fetch|network|load failed|abort|timed out|offline/i;
   const readStale = g => g !== editGen || state.queue.length > 0;
   // saves wait a moment (SAVE_WAIT) so a burst of taps goes out as one batch; hiding the app or a sync sends them at once
-  const SAVE_WAIT = 800;
+  const SAVE_WAIT = 2000;
   let saveT = null;
   function enqueue(action, body, opt) { editGen++; state.queue.push({ action, body, qid: uid('q'), ...(opt && opt.optional ? { optional: true } : {}) }); save('queue', state.queue);
     clearTimeout(saveT); saveT = setTimeout(flush, SAVE_WAIT); renderSync(); }

@@ -2,9 +2,10 @@
   "entries": [
     {
       "date": "2026-12-11",
-      "version": "20261211102130",
+      "version": "20261211105123",
       "items": [
-        "Saving changes is a little quicker once the sheet script is updated (fewer round trips to the sheet per change)"
+        "Saving changes is a little quicker once the sheet script is updated (fewer round trips to the sheet per change)",
+        "Several quick changes now go to the sheet together (the app waits 2 seconds after your last tap before saving; leaving the app still saves right away)"
       ]
     },
     {

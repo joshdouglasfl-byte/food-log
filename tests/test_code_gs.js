@@ -121,6 +121,34 @@ check(r.results[0].ok === false, 'batch refuses haeWorkouts');
 r = call({ action: 'batch', jobs: [{ action: 'append', body: { tab: 'Sync Log', rows: [{ EntryID: 'S2' }] } }] });
 check(r.results[0].ok, 'batch append to an allowed tab');
 
+// saves use one read per tab per request (index), staying right across deletes and adds in a batch
+{
+  const L = sheets.Log, rowOf = id => L.v.findIndex(r => r[14] === id) + 1;
+  const n0 = L.getLastRow();
+  const r = call({ action: 'batch', jobs: [
+    { action: 'addLog', body: { entries: [{ date: ymd(day(0)), meal: 'Snacks', name: 'X1', qty: 1, unit: 'Each', cal: 5, id: 'IX1' }, { date: ymd(day(1)), meal: 'Snacks', name: 'X2', qty: 1, unit: 'Each', cal: 6, id: 'IX2' }] } },
+    { action: 'update', body: { tab: 'Log', id: 'IX1', values: { Planned: 'Yes' } } },
+    { action: 'deleteLog', body: { id: 'LJ2' } },
+    { action: 'update', body: { tab: 'Log', id: 'IX2', values: { Planned: 'No' } } },
+    { action: 'deleteLog', body: { id: 'IX1' } },
+    { action: 'update', body: { tab: 'Log', id: 'IX2', values: { Food: 'X2b' } } },
+  ] });
+  check(r.ok && r.results.every(x => x.ok), `batch of adds, updates and deletes all ok ${JSON.stringify(r.results.map(x => x.ok))}`);
+  check(rowOf('LJ2') === 0 && rowOf('IX1') === 0 && rowOf('IX2') > 0, 'deleted rows gone, added row kept');
+  const ix2 = L.v[rowOf('IX2') - 1];
+  check(ix2[15] === 'No' && ix2[5] === 'X2b', `updates after deletes hit the right row (${ix2[5]}, ${ix2[15]})`);
+  check(L.getLastRow() === n0, `row count: +2 added, -2 deleted (${L.getLastRow()} vs ${n0})`);
+  check(r.t && typeof r.t.uRead === 'number' && r.t.uFind === undefined, 'save timing shows one read (uRead), no per-row find');
+  const mich = L.v.find(x => x[2] === 'Michelle' && x[14]);
+  const r2 = call({ action: 'update', tab: 'Log', id: mich[14], values: { Planned: 'Yes' } });
+  check(r2.ok === false && mich[15] !== 'Yes', "can't update someone else's row");
+  const r3 = call({ action: 'deleteLog', id: mich[14] });
+  check(rowOf(mich[14]) > 0, "can't delete someone else's row");
+  const d0 = sheets.Days.getLastRow();
+  call({ action: 'batch', jobs: [{ action: 'addLog', body: { entries: [{ date: ymd(day(3)), meal: 'Snacks', name: 'D1', qty: 1, unit: 'Each', cal: 1, id: 'DD1' }] } },
+    { action: 'addLog', body: { entries: [{ date: ymd(day(3)), meal: 'Lunch', name: 'D2', qty: 1, unit: 'Each', cal: 1, id: 'DD2' }] } }] });
+  check(sheets.Days.getLastRow() === d0 + 1, 'two adds for a new day in one batch make one Days row');
+}
 // one-call reads (Sheets advanced service) give the same data as per-tab reads
 {
   const strip = o => JSON.parse(JSON.stringify(o, (k, v) => (k === 't' || k === 'stamp' || k === 'serverTime') ? undefined : v));

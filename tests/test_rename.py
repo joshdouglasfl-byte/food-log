@@ -132,7 +132,7 @@ def run(pw, w, h, tag):
     page.locator('.entry', has_text='Turkey Sandwich').first.locator('.nm').click(); page.wait_for_timeout(250)
     check(page.locator('#ename').input_value() == 'Turkey Sandwich', f'{tag}: food name field prefilled')
     page.fill('#ename', 'Turkey Club  Sandwich'); page.screenshot(path=f'{OUT}/rename_{tag}_food.png')
-    page.click('[data-m=entrysave]'); page.wait_for_timeout(1500)
+    page.click('[data-m=entrysave]'); page.wait_for_timeout(2600)
     check(page.locator('.entry', has_text='Turkey Club Sandwich').count() >= 1, f'{tag}: day log shows new name')
     check(page.locator('.entry', has_text='Turkey Sandwich').count() == 0, f'{tag}: old name gone from today')
     fu = [c for c in CALLS if c.get('action') == 'update' and c.get('tab') == 'Foods']
@@ -148,7 +148,7 @@ def run(pw, w, h, tag):
     page.locator('.entry[data-ex]', has_text='Other').first.locator('.nm').click(); page.wait_for_timeout(300)
     check(page.locator('#xname').input_value() == 'Other', f'{tag}: exercise name prefilled')
     page.fill('#xname', 'Pickleball'); page.screenshot(path=f'{OUT}/rename_{tag}_ex.png')
-    page.click('[data-m=exupd]'); page.wait_for_timeout(1200)
+    page.click('[data-m=exupd]'); page.wait_for_timeout(2600)
     check(page.locator('.entry[data-ex]', has_text='Pickleball').count() == 1, f'{tag}: exercise renamed on day')
     eu = [c for c in CALLS if c.get('action') == 'update' and c.get('tab') == 'Exercise']
     check(eu and eu[-1]['id'] == 'AW-202611230900' and eu[-1]['values'].get('Activity') == 'Pickleball', f'{tag}: Exercise Activity update {eu[-1:]}')
@@ -159,11 +159,11 @@ def run(pw, w, h, tag):
     check('swiped' in (row.get_attribute('class') or ''), f'{tag}: exercise row swiped open')
     page.screenshot(path=f'{OUT}/rename_{tag}_swipe.png')
     name = row.locator('.nm div').first.inner_text()
-    row.locator('[data-swexdel]').click(); page.wait_for_timeout(1200)
+    row.locator('[data-swexdel]').click(); page.wait_for_timeout(2600)
     check(page.locator('.entry[data-ex]').count() == 1, f'{tag}: exercise deleted by swipe ({name})')
     dl = [c for c in CALLS if c.get('action') == 'deleteExercise']
     check(dl, f'{tag}: deleteExercise sent')
-    page.click('.toast-btn'); page.wait_for_timeout(1200)
+    page.click('.toast-btn'); page.wait_for_timeout(2600)
     check(page.locator('.entry[data-ex]').count() == 2, f'{tag}: undo restores it')
     ad = [c for c in CALLS if c.get('action') == 'addExercise']
     check(ad and ad[-1]['entry']['id'] == dl[-1]['id'], f'{tag}: undo re-adds same id')

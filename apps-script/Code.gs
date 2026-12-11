@@ -374,6 +374,8 @@ function newId_(prefix) { return prefix + Utilities.getUuid().slice(0, 8); }
 /** Row r (1-based) belongs to person, or the tab has no Person column (shared tab). Blank Person counts as Josh. */
 function ownsRow_(s, r, person) {
   const pi = gHeader_(s).indexOf('Person'); if (pi < 0) return true;
+  const ix = IDX_[s.getName()];
+  if (ix) for (const v of ix.rows.values()) if (v.row === r) return v.person === person;
   return (String(s.getRange(r, pi + 1).getValue()).trim() || 'Josh') === person;
 }
 /** Typed text is stored as text: a value starting with = + @ (or - not followed by a number) would otherwise run as a formula. */
@@ -397,9 +399,9 @@ function ensureIdCol_(name, colName) {
 }
 
 function findRowById_(name, colName, id) {
-  const c = ensureIdCol_(name, colName); const s = sh_(name);
-  const hit = s.getRange(2, c, Math.max(s.getLastRow() - 1, 1), 1).createTextFinder(id).matchEntireCell(true).findNext();
-  return hit ? hit.getRow() : 0;
+  ensureIdCol_(name, colName);
+  const hit = tabIdx_(sh_(name)).rows.get(String(id));
+  return hit ? hit.row : 0;
 }
 
 // ---------- bootstrap ----------
@@ -477,12 +479,15 @@ function num_(v) { return v === '' || v === null || v === undefined || isNaN(Num
 
 // ---------- days ----------
 /** Make sure a Days row exists for person+date; returns its 1-based row. */
+let DAYS_ = null;   // this request's Days A:B values (one read; rows added here are appended to it)
 function ensureDay_(person, date, budget) {
-  const s = sh_(TABS.days); const v = s.getRange(2, 1, Math.max(s.getLastRow() - 1, 1), 2).getValues();
-  for (let i = v.length - 1; i >= 0; i--) {
+  const s = sh_(TABS.days);
+  const v = DAYS_ || (DAYS_ = s.getRange(2, 1, Math.max(s.getLastRow() - 1, 1), 2).getValues());
+  for (let i = v.length - 1; i >= 0; i--) {   // recent days sit at the bottom, so this usually stops early
     if (ymd_(v[i][0]) === date && v[i][1] === person) return i + 2;
   }
   const r = s.getLastRow() + 1;
+  v[r - 2] = [toDate_(date), person];
   const b = budget || lastBudget_(person);
   s.getRange(r, 1, 1, 8).setValues([[toDate_(date), person, b,
     `=SUMIFS(Log!$I:$I,Log!$A:$A,A${r},Log!$C:$C,B${r})`,
@@ -521,13 +526,14 @@ function addLog_(p) {
   if (!vals.length) return { ok: true, ids };
   // skip entries already written (retries from the offline queue)
   lap_('aHeader');
-  const existing = new Set(s.getRange(2, c, Math.max(s.getLastRow() - 1, 1), 1).getValues().flat().filter(String));
+  const existing = tabIdx_(s).rows;
   lap_('aIds');
-  const fresh = vals.filter(r => !existing.has(r[r.length - 1]));
+  const fresh = vals.filter(r => !existing.has(String(r[r.length - 1])));
   if (fresh.length) {
     const start = s.getLastRow() + 1;
     s.getRange(start, 1, fresh.length, fresh[0].length).setValues(fresh);
     s.getRange(start, 1, fresh.length, 1).setNumberFormat('yyyy-mm-dd');
+    dropIdx_(TABS.log);
   }
   lap_('aWrite');
   [...new Set((p.entries || []).map(e => e.date))].forEach(d => ensureDay_(p.person, d, p.budget));
@@ -546,7 +552,7 @@ function updateLog_(p) {
 
 function deleteLog_(p) {
   const r = findRowById_(TABS.log, 'EntryID', p.id);
-  if (r && ownsRow_(sh_(TABS.log), r, p.person)) sh_(TABS.log).deleteRow(r);
+  if (r && ownsRow_(sh_(TABS.log), r, p.person)) { sh_(TABS.log).deleteRow(r); rowDeleted_(TABS.log, r); }
   return { ok: true };
 }
 
@@ -574,6 +580,7 @@ function addExercise_(p) {
   row.push(id);
   const r = s.getLastRow() + 1;
   s.getRange(r, 1, 1, row.length).setValues([safeRow_(row)]); s.getRange(r, 1).setNumberFormat('yyyy-mm-dd');
+  dropIdx_(TABS.exercise);
   ensureDay_(p.person, e.date, p.budget);
   return { ok: true, id };
 }
@@ -698,7 +705,7 @@ function haeKcal_(v) {
 
 function deleteExercise_(p) {
   const r = findRowById_(TABS.exercise, 'EntryID', p.id);
-  if (r && ownsRow_(sh_(TABS.exercise), r, p.person)) sh_(TABS.exercise).deleteRow(r);
+  if (r && ownsRow_(sh_(TABS.exercise), r, p.person)) { sh_(TABS.exercise).deleteRow(r); rowDeleted_(TABS.exercise, r); }
   return { ok: true };
 }
 
@@ -753,6 +760,27 @@ function gSheet_(tab, headers) {
 function gHeader_(s) {
   const n = s.getName();
   return HDR_[n] || (HDR_[n] = s.getRange(1, 1, 1, Math.max(s.getLastColumn(), 1)).getValues()[0].map(String));
+}
+/** One read of a tab per request: header (shared with gHeader_), and for each ID its sheet row and Person.
+ *  Writes that add or remove rows in that tab call dropIdx_ so the next lookup reads again. */
+const IDX_ = {};
+function tabIdx_(s) {
+  const n = s.getName(); if (IDX_[n]) return IDX_[n];
+  const v = s.getDataRange().getValues(), h = HDR_[n] || (HDR_[n] = (v[0] || []).map(String));
+  const ic = gIdCol_(h), pi = h.indexOf('Person'), rows = new Map();
+  if (ic >= 0) for (let i = 1; i < v.length; i++) { const id = v[i][ic]; if (id !== '' && !rows.has(String(id))) rows.set(String(id), { row: i + 1, person: pi >= 0 ? (String(v[i][pi]).trim() || 'Josh') : null }); }
+  return (IDX_[n] = { header: h, ic, rows });
+}
+const dropIdx_ = name => { delete IDX_[name]; };
+/** After deleting sheet row r of a tab: shift the cached index instead of reading the tab again */
+function rowDeleted_(name, r) {
+  const ix = IDX_[name]; if (!ix) return;
+  for (const [id, v] of ix.rows) { if (v.row === r) ix.rows.delete(id); else if (v.row > r) v.row--; }
+}
+/** Sheet row of an ID owned by `person` (0 when missing or someone else's) */
+function ownedRow_(s, id, person) {
+  const hit = tabIdx_(s).rows.get(String(id));
+  return hit && (hit.person === null || hit.person === person) ? hit.row : 0;
 }
 function gIdCol_(h) {
   let i = h.indexOf('EntryID'); if (i < 0) i = h.indexOf('ID');
@@ -829,6 +857,7 @@ function gAppend_(p) {
   const added = out.length;
   if (added) {
     s.getRange(start, 1, added, h.length).setValues(out);
+    dropIdx_(s.getName());
     h.forEach((k, i) => { if (rows.some(o => /^\d{4}-\d{2}-\d{2}$/.test(String(o[k] || '')))) s.getRange(start, i + 1, added, 1).setNumberFormat('yyyy-mm-dd'); });
   }
   if (p.tab === 'Sync Log' && s.getLastRow() - 1 > SYNC_LOG_MAX) s.deleteRows(2, s.getLastRow() - 1 - SYNC_LOG_MAX);
@@ -837,14 +866,11 @@ function gAppend_(p) {
 
 /** update: {tab, id, values:{Header: value}} */
 function gUpdate_(p) {
-  const s = gSheet_(p.tab); let h = gHeader_(s); const ic = gIdCol_(h);
-  if (ic < 0) throw new Error('tab has no ID column');
-  lap_('uHeader');
-  const hit = s.getRange(2, ic + 1, Math.max(s.getLastRow() - 1, 1), 1).createTextFinder(String(p.id)).matchEntireCell(true).findNext();
-  lap_('uFind');
-  if (!hit || !ownsRow_(s, hit.getRow(), p.person)) return { ok: false, error: 'not found' };
-  lap_('uOwner');
-  const r = hit.getRow();
+  const s = gSheet_(p.tab), ix = tabIdx_(s); let h = ix.header;
+  if (ix.ic < 0) throw new Error('tab has no ID column');
+  lap_('uRead');
+  const r = ownedRow_(s, p.id, p.person);
+  if (!r) return { ok: false, error: 'not found' };
   if ('Person' in (p.values || {})) return { ok: false, error: 'Person cannot be changed' };
   h = gAddCols_(s, h, Object.keys(p.values || {}));
   Object.entries(p.values || {}).forEach(([k, v]) => s.getRange(r, h.indexOf(k) + 1).setValue(gCell_(v, r)));
@@ -875,10 +901,10 @@ function gUpdateWhere_(p) {
 
 /** delete: {tab, id} */
 function gDelete_(p) {
-  const s = gSheet_(p.tab); const ic = gIdCol_(gHeader_(s));
-  if (ic < 0) throw new Error('tab has no ID column');
-  const hit = s.getRange(2, ic + 1, Math.max(s.getLastRow() - 1, 1), 1).createTextFinder(String(p.id)).matchEntireCell(true).findNext();
-  if (hit && ownsRow_(s, hit.getRow(), p.person)) s.deleteRow(hit.getRow());
+  const s = gSheet_(p.tab), ix = tabIdx_(s);
+  if (ix.ic < 0) throw new Error('tab has no ID column');
+  const r = ownedRow_(s, p.id, p.person);
+  if (r) { s.deleteRow(r); rowDeleted_(p.tab, r); }
   return { ok: true };
 }
 
