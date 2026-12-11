@@ -1,6 +1,13 @@
 {
   "entries": [
     {
+      "date": "2026-12-11",
+      "version": "20261211102130",
+      "items": [
+        "Saving changes is a little quicker once the sheet script is updated (fewer round trips to the sheet per change)"
+      ]
+    },
+    {
       "date": "2026-12-10",
       "version": "20261210110954",
       "items": [

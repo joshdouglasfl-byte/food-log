@@ -103,7 +103,9 @@
   }
   async function flushNow() {
     state.syncing = true; renderSync();
-    const st = { t0: performance.now(), jobs: 0, reqs: 0, err: '' };
+    const st = { t0: performance.now(), jobs: 0, reqs: 0, err: '', srv: null };
+    // the script's own timing per request (auth, lock, each step), summed over this pass
+    const addSrv = t => { if (!t) return; st.srv = st.srv || {}; for (const k in t) st.srv[k] = (st.srv[k] || 0) + (Number(t[k]) || 0); };
     try {
       while (state.queue.length) {
         // newer sheet script: send waiting saves together (up to 25; a new food ends a batch so later saves get its real id)
@@ -112,7 +114,7 @@
           for (const q of state.queue) { jobs.push(q); if (q.action === 'addFood' || jobs.length >= 25) break; }
           if (jobs.length > 1) {
             let j;
-            try { st.reqs++; j = await api('batch', { jobs: jobs.map(q => ({ action: q.action, body: q.body })) }, 45000); }
+            try { st.reqs++; j = await api('batch', { jobs: jobs.map(q => ({ action: q.action, body: q.body })) }, 45000); addSrv(j.t); }
             catch (err) {
               const msg = String(err.message || err);
               if (UNKNOWN.test(msg)) { setApi(0); continue; }   // script rolled back: one at a time again
@@ -129,7 +131,7 @@
         }
         const job = state.queue[0];
         let j;
-        try { st.reqs++; j = await api(job.action, job.body); }
+        try { st.reqs++; j = await api(job.action, job.body); addSrv(j && j.t); }
         catch (err) {
           const msg = String(err.message || err);
           // network trouble: stop and retry later; a server refusal: retry 3 times, then set the job aside
@@ -144,7 +146,7 @@
     state.syncing = false; renderSync();
     lastFlush = { ms: Math.round(performance.now() - st.t0), jobs: st.jobs, reqs: st.reqs, err: st.err };
     // a save on its own (not part of a sync) gets its own timing row
-    if (!state.fetching && st.reqs) logSync({ why: 'save', kind: 'save', save: lastFlush.ms, total: lastFlush.ms, sent: st.jobs, reqs: st.reqs, result: st.err || 'ok' });
+    if (!state.fetching && st.reqs) logSync({ why: 'save', kind: 'save', save: lastFlush.ms, total: lastFlush.ms, sent: st.jobs, reqs: st.reqs, result: st.err || 'ok', ...(st.srv ? { srv: st.srv } : {}) });
     // anything still waiting (network blip, timeout) is retried shortly instead of waiting for the next app open
     clearTimeout(retryT); if (state.queue.length && !document.hidden) retryT = setTimeout(flush, 15000);
   }

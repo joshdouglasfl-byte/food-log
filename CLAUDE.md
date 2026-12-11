@@ -210,3 +210,8 @@ Josh: syncing felt slower (the 2026-12-02/05 changes made it more visible). He a
 - First one-call sync (Josh iPhone 2026-12-10 14:22): read 436 ms for every tab, but mapping took log 813, exercise 1797, days 497, body 512 ms: `Utilities.formatDate` in `ymd_` per row. Download was 19 s against 4.3 s script (first call after the deploy).
 - Fix (needs one more redeploy): `ymd_` formats noon-UTC days in plain JS and caches every result per timestamp (`ymdCache_`).
 - After the ymd_ fix (Josh iPhone 14:25): script 1.5 s (stamp 360, read 426, body 732, rest ~0), app 3.9 s; checks ~2.6 s app / 0.5 s script. Body's 0.7 s was gOut_ still calling formatDate per row for the body rows; gOut_ now uses ymd_ (needs a redeploy, optional).
+
+## Save timing (2026-12-11; needs one redeploy)
+- After one-call reads (Dec 10-11): full syncs ~3 s app / ~0.8 s script, checks ~2.3 s app; saves are now the slowest: single change 2.4-4 s, bursts 4.4-11 s over 2-3 requests. Josh asked to speed up saves.
+- `REQ_` = per-request `timer_()` set in `handle_`; laps auth, lock, work, mark, plus `lap_()` steps inside writes (addLog_: aHeader, aIds, aWrite, aDay; gUpdate_: uHeader, uFind, uOwner, uWrite; batch: j<action> per job). Write replies carry `t` (reads keep their own). The app sums `t` over a flush pass and logs it on `save` rows (Server ms / Server parts).
+- Per-request caches: `SH_` (sheet objects, via `sh_`/`gSheet_`) and `HDR_` (header rows, via `gHeader_`, also used by `ensureIdCol_` and `ownsRow_`). Callers that add columns push onto the cached array, so it stays current.

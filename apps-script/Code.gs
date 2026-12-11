@@ -89,8 +89,12 @@ const READS = ['bootstrap', 'sync', 'history', 'foodSearch', 'read', 'readWB'];
 const NO_LOCK = ['bootstrap', 'sync', 'history', 'foodSearch'];
 const SYNC_LOG_MAX = 20000;   // Sync Log keeps the newest rows
 
+let REQ_ = null;   // this request's section timer (see timer_); write functions call lap_ at their main steps
+const lap_ = k => { if (REQ_) REQ_.lap(k); };
 function handle_(p) {
+  REQ_ = timer_();
   const a = auth_(p);
+  lap_('auth');
   if (!a) return out_({ ok: false, error: 'unauthorized' });
   if (a.hae !== (p.action === 'haeWorkouts') && !a.legacy) return out_({ ok: false, error: 'unauthorized' });
   if (!a.person) return out_({ ok: false, error: 'person required' });
@@ -98,9 +102,11 @@ function handle_(p) {
   if (!tabOk_(p)) return out_({ ok: false, error: 'tab not allowed' });
   const lock = LockService.getScriptLock();
   try {
-    if (NO_LOCK.indexOf(p.action) < 0) lock.waitLock(20000);   // search reads nothing from the sheet
+    if (NO_LOCK.indexOf(p.action) < 0) { lock.waitLock(20000); lap_('lock'); }   // search reads nothing from the sheet
     const r = dispatch_(p);
-    if (writes_(p)) markChanged_();
+    lap_('work');
+    if (writes_(p)) { markChanged_(); lap_('mark'); }
+    if (r && typeof r === 'object' && !r.t) r.t = REQ_.total();   // saves report where their time went (reads have their own t)
     return out_(r);
   } catch (err) {
     return out_({ ok: false, error: String(err) });
@@ -155,6 +161,7 @@ function batch_(p) {
     if (BATCH_OK.indexOf(j.action) < 0) r = { ok: false, error: 'not allowed in batch: ' + j.action };
     else if (!tabOk_(q)) r = { ok: false, error: 'tab not allowed' };
     else { try { r = dispatch_(q); } catch (err) { r = { ok: false, error: String(err) }; } }
+    lap_('j' + j.action);
     results.push(r);
     if (!r.ok) break;
   }
@@ -278,7 +285,9 @@ function out_(o) {
 }
 
 // ---------- helpers ----------
-function sh_(name) { return SpreadsheetApp.getActive().getSheetByName(name); }
+// Sheet objects and header rows are cached for one request (each lookup is a round trip to the sheet).
+const SH_ = {}, HDR_ = {};
+function sh_(name) { return SH_[name] || (SH_[name] = SpreadsheetApp.getActive().getSheetByName(name)); }
 // Day of a date as yyyy-MM-dd. Utilities.formatDate is slow (it was ~2.5 s of a sync over a few thousand rows),
 // so days from batchRead_ (noon UTC) are formatted in plain JS, and every result is cached per timestamp.
 const ymdCache_ = {};
@@ -375,13 +384,14 @@ const safeRow_ = row => row.map(safe_);
 
 /** Ensure Log/Exercise have an ID column for app-written rows. */
 function ensureIdCol_(name, colName) {
-  const s = sh_(name); const h = s.getRange(1, 1, 1, s.getLastColumn()).getValues()[0];
+  const s = sh_(name); const h = gHeader_(s);
   let i = h.indexOf(colName);
   if (i < 0) {
     i = h.length;
     if (i + 1 > s.getMaxColumns()) s.insertColumnsAfter(s.getMaxColumns(), 1);
     s.getRange(1, i + 1).setValue(colName)
       .setFontWeight('bold').setFontColor('#FFFFFF').setBackground('#2F5D50');
+    h.push(colName);   // keep the cached header in step
   }
   return i + 1; // 1-based
 }
@@ -510,14 +520,18 @@ function addLog_(p) {
   });
   if (!vals.length) return { ok: true, ids };
   // skip entries already written (retries from the offline queue)
+  lap_('aHeader');
   const existing = new Set(s.getRange(2, c, Math.max(s.getLastRow() - 1, 1), 1).getValues().flat().filter(String));
+  lap_('aIds');
   const fresh = vals.filter(r => !existing.has(r[r.length - 1]));
   if (fresh.length) {
     const start = s.getLastRow() + 1;
     s.getRange(start, 1, fresh.length, fresh[0].length).setValues(fresh);
     s.getRange(start, 1, fresh.length, 1).setNumberFormat('yyyy-mm-dd');
   }
+  lap_('aWrite');
   [...new Set((p.entries || []).map(e => e.date))].forEach(d => ensureDay_(p.person, d, p.budget));
+  lap_('aDay');
   return { ok: true, ids };
 }
 
@@ -725,8 +739,9 @@ function addFeedback_(p) {
 function gSheet_(tab, headers) {
   if (!tab || /[\[\]*?:\/\\]/.test(tab)) throw new Error('bad tab');
   const ss = SpreadsheetApp.getActive();
-  let s = ss.getSheetByName(tab);
+  let s = sh_(tab);
   if (!s) {
+    delete SH_[tab];
     if (!headers || !headers.length) throw new Error('no such tab: ' + tab);
     s = ss.insertSheet(tab);
     s.getRange(1, 1, 1, headers.length).setValues([headers])
@@ -735,7 +750,10 @@ function gSheet_(tab, headers) {
   }
   return s;
 }
-function gHeader_(s) { return s.getRange(1, 1, 1, Math.max(s.getLastColumn(), 1)).getValues()[0].map(String); }
+function gHeader_(s) {
+  const n = s.getName();
+  return HDR_[n] || (HDR_[n] = s.getRange(1, 1, 1, Math.max(s.getLastColumn(), 1)).getValues()[0].map(String));
+}
 function gIdCol_(h) {
   let i = h.indexOf('EntryID'); if (i < 0) i = h.indexOf('ID');
   if (i < 0 && /ID$/.test(h[0])) i = 0;
@@ -821,12 +839,16 @@ function gAppend_(p) {
 function gUpdate_(p) {
   const s = gSheet_(p.tab); let h = gHeader_(s); const ic = gIdCol_(h);
   if (ic < 0) throw new Error('tab has no ID column');
+  lap_('uHeader');
   const hit = s.getRange(2, ic + 1, Math.max(s.getLastRow() - 1, 1), 1).createTextFinder(String(p.id)).matchEntireCell(true).findNext();
+  lap_('uFind');
   if (!hit || !ownsRow_(s, hit.getRow(), p.person)) return { ok: false, error: 'not found' };
+  lap_('uOwner');
   const r = hit.getRow();
   if ('Person' in (p.values || {})) return { ok: false, error: 'Person cannot be changed' };
   h = gAddCols_(s, h, Object.keys(p.values || {}));
   Object.entries(p.values || {}).forEach(([k, v]) => s.getRange(r, h.indexOf(k) + 1).setValue(gCell_(v, r)));
+  lap_('uWrite');
   return { ok: true };
 }
 
