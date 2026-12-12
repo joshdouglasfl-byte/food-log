@@ -4,7 +4,8 @@ src = open(__file__.replace('test_distance.py', 'test_inbox.py')).read().split('
 exec(src)
 ST = D(0).replace('-', '')
 EX = [dict(date=D(0), name='Bicycling', min=46, cal=271, source='Apple Watch', id=f'AW-{ST}0735', mi=11.84),
-      dict(date=D(0), name='Walking', min=12, cal=58, source='Apple Watch', id=f'AW-{ST}1547', mi=None)]
+      dict(date=D(0), name='Walking', min=12, cal=58, source='Apple Watch', id=f'AW-{ST}1547', mi=None),
+      dict(date=D(0), name='Elliptical', min=30, cal=300, source='Manual', id='Xman1')]
 _boot = boot
 def boot(person):
     b = _boot(person); b['exercise'] = EX; return b
@@ -19,6 +20,8 @@ with sync_playwright() as pw:
         walk = page.locator('[data-ex]', has_text='Walking').locator('.nm small').inner_text()
         check(bike == '46 min 11.8 mi (Watch)', f'{tag}: miles on the min line ({bike!r})')
         check(not re.search(r'\d mi\b', walk), f'{tag}: no distance, no miles ({walk!r})')
+        man = page.locator('[data-ex]', has_text='Elliptical').locator('.nm small').inner_text()
+        check(man == '30 min (Manual)', f'{tag}: manual in parens ({man!r})')
         check(page.locator('[data-ex]', has_text='Bicycling').locator('.cal').inner_text().strip() == '271', f'{tag}: cal cell just calories')
         page.locator('[data-ex]', has_text='Bicycling').scroll_into_view_if_needed()
         page.screenshot(path=f'/tmp/dist_{tag}.png')

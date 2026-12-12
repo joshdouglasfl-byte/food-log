@@ -2,9 +2,9 @@
   "entries": [
     {
       "date": "2026-12-12",
-      "version": "20261212121217",
+      "version": "20261212121305",
       "items": [
-        "Workouts with a distance show miles on the line with minutes, and watch workouts say (Watch) (e.g. \"19 min 3.6 mi (Watch)\")"
+        "Exercise lines are tidier: miles sit with the minutes and the source is in parentheses (e.g. \"19 min 3.6 mi (Watch)\", \"30 min (Manual)\")"
       ]
     },
     {
