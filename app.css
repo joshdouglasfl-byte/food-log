@@ -353,7 +353,6 @@ nav.tabs button { min-width: 58px; }
 .plan-next .muted { color: var(--muted); }
 .plan-next .link-btn { padding: 0 0 0 4px; text-decoration: underline; }
 
-.watch-next{font-size:.8em;font-weight:500;color:var(--muted);margin-left:6px;white-space:nowrap}
 
 /* Today macro chips: eaten + planned vs goal (2026-11-30) */
 .mac-track { position: relative; display: block; width: 100%; height: 8px; border-radius: 4px; background: var(--line); margin-top: 5px; }

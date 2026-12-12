@@ -2,9 +2,10 @@
   "entries": [
     {
       "date": "2026-12-12",
-      "version": "20261212121305",
+      "version": "20261212121540",
       "items": [
-        "Exercise lines are tidier: miles sit with the minutes and the source is in parentheses (e.g. \"19 min 3.6 mi (Watch)\", \"30 min (Manual)\")"
+        "Exercise lines are tidier: miles sit with the minutes and the source is in parentheses (e.g. \"19 min 3.6 mi (Watch)\", \"30 min (Manual)\")",
+        "Removed the \"Next Watch update\" time from the Exercise heading"
       ]
     },
     {

@@ -675,17 +675,6 @@
     if (state.view === 'wiz') return `<header class="top"><div class="top-row"><h1>🪄 Meal Wizard</h1></div>${mailRow(1)}<div class="sync" id="sync"></div></header>`;
     return `<header class="top"><div class="top-row"><h1>${state.view === 'prefs' ? 'Settings' : `${esc(PERSON)}’s plan`}</h1></div>${mailRow(1)}<div class="sync" id="sync"></div></header>`;
   }
-  // The "Food Log hourly" scheduled task picks up Apple Watch workouts at :24 past each hour, 7:24 AM to 10:24 PM (Eastern).
-  // Keep WATCH_RUN in step with that task's schedule.
-  const WATCH_RUN = { min: 24, first: 7, last: 22 };
-  function nextWatchRun(now = new Date()) {
-    const t = new Date(now); t.setSeconds(0, 0);
-    let h = t.getHours(); if (t.getMinutes() >= WATCH_RUN.min) h++;
-    if (h < WATCH_RUN.first) h = WATCH_RUN.first;
-    if (h > WATCH_RUN.last) h = WATCH_RUN.first;
-    const ap = h < 12 ? 'AM' : 'PM', h12 = h % 12 || 12;
-    return `${h12}:${String(WATCH_RUN.min).padStart(2, '0')} ${ap}`;
-  }
   // A connection hiccup (the phone paused a save in the background, a moment offline) retries on its own, so it shows
   // as "saving" and turns red only if it lasts 2 minutes. A refusal from the sheet shows straight away.
   let errSeen = '', errSince = 0;
@@ -741,7 +730,7 @@
     const hidden = x.log.filter(l => !visibleSlots().includes(l.meal));
     if (hidden.length) h += `<section class="card"><h2>Other<small>${fmt(hidden.reduce((a, l) => a + l.cal, 0))} cal</small></h2>${hidden.map(l => `<div class="entry"><div class="nm"><div>${esc(l.name)}</div><small>${esc(l.meal)}</small></div><div class="cal">${fmt(l.cal)}${macroCell(l)}</div></div>`).join('')}</section>`;
     const exPl = x.ex.filter(isPlannedEx).reduce((a, e) => a + (e.cal || 0), 0);
-    h += `<section class="card"><h2><span>Exercise${state.date === today() ? `<span class="watch-next">(Next Watch update ${esc(nextWatchRun())})</span>` : ''}</span><small>${x.burned ? fmt(x.burned) + ' cal' : ''}${exPl ? ` · 🕒 ${fmt(exPl)} planned` : ''}</small></h2>
+    h += `<section class="card"><h2><span>Exercise</span><small>${x.burned ? fmt(x.burned) + ' cal' : ''}${exPl ? ` · 🕒 ${fmt(exPl)} planned` : ''}</small></h2>
       ${x.ex.map((e, i) => `<div class="entry ${isPlannedEx(e) ? 'planned' : ''}" role="button" data-ex="${i}"><div class="nm"><div>${isPlannedEx(e) ? '🕒 ' : ''}${esc(e.name)}${e.est ? '<span class="est">EST</span>' : ''}</div><small>${e.min ? r0(e.min) + ' min' : ''}${e.mi > 0 ? `${e.min ? ' ' : ''}${(Math.round(e.mi * 10) / 10).toFixed(1)} mi` : ''}${isPlannedEx(e) ? ' · planned' : (e.source ? ` (${e.source === 'Apple Watch' ? 'Watch' : esc(e.source)})` : '')}</small></div><div class="cal">${fmt(e.cal)}</div>
         ${e.id ? `<button class="swipe-del" data-swexdel="${i}">Delete</button>` : ''}
         ${state.date <= today() && e.id ? `<button class="ate-btn ${isPlannedEx(e) ? '' : 'on'}" data-exdid="${i}" aria-label="${isPlannedEx(e) ? 'Did it' : 'Done, tap to move back to planned'}">✓</button>` : ''}</div>`).join('') || '<div class="empty">No exercise yet</div>'}
