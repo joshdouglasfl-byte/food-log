@@ -187,6 +187,23 @@ check(r.results[0].ok, 'batch append to an allowed tab');
   check(!call({ action: 'sync', stamp: s1, from }).same, 'stamp from one call sees a new row');
   delete ctx.Sheets;
 }
+// Health Auto Export distance -> Exercise 'Distance (mi)', shown in sync; fills older watch rows once
+{
+  props.HAE_KEYS = JSON.stringify({ hJ: { p: 'Josh', t: 'x' } });
+  const d = ymd(day(0)), w = (hm, mins, dist, name) => ({ name: name || 'Outdoor Cycle', start: `${d} ${hm}:00 -0500`, end: `${d} ${hm.slice(0, 2)}:${pad(+hm.slice(3) + mins)}:00 -0500`, duration: mins * 60, activeEnergyBurned: { qty: 200 + mins, units: 'kcal' }, distance: dist });
+  sheets.Exercise.v.push([day(0), 'Josh', 'Bicycling', 20, 120, 'Apple Watch', 'AW-' + d.replace(/-/g, '') + '0600', 'No', '']);
+  const r1 = ctx.handle_({ action: 'haeWorkouts', key: 'hJ', hae: { data: { workouts: [w('07:01', 30, { qty: 8.456, units: 'mi' }), w('08:01', 20, { qty: 10, units: 'km' }), w('09:01', 15, null, 'Outdoor Walk'), w('06:00', 20, { qty: 5.2, units: 'mi' })] } } });
+  const E = sheets.Exercise.v, h = E[0], c = h.indexOf('Distance (mi)'), row = id => E.find(x => x[6] === id);
+  const id = hm => 'AW-' + d.replace(/-/g, '') + hm;
+  check(r1.ok && r1.added === 3 && c > 0, `HAE adds workouts and a Distance (mi) column (${JSON.stringify(r1)})`);
+  check(row(id('0701'))[c] === 8.46 && row(id('0801'))[c] === 6.21 && !row(id('0901'))[c], 'distance in miles (km converted, walk without distance blank)');
+  check(row(id('0600'))[c] === 5.2, 'older watch row gets its distance filled');
+  const r2 = ctx.handle_({ action: 'haeWorkouts', key: 'hJ', hae: { data: { workouts: [w('07:01', 30, { qty: 9, units: 'mi' })] } } });
+  check(r2.added === 0 && row(id('0701'))[c] === 8.46, 'repeat send keeps the stored distance');
+  const sx = call({ action: 'sync', full: true, from });
+  const ex = sx.exercise.find(x => x.id === id('0701'));
+  check(ex && ex.mi === 8.46 && !sx.exercise.find(x => x.id === id('0901')).mi, 'sync sends mi');
+}
 // archive
 const cutoff = ymd(new Date(new Date().getFullYear(), new Date().getMonth() - 12, 1));
 const before = sheets.Log.v.slice(1), oldN = before.filter(x => x[0] instanceof CDate && ymd(x[0]) < cutoff).length;

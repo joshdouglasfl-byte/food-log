@@ -370,3 +370,5 @@ nav.tabs button { min-width: 58px; }
 .mac.on .mac-st, .mac.on .mac-plan { color: #fff; }
 .mac.on .mac-track { background: rgba(255,255,255,.3); }
 .mac.on .mac-track .mac-goal { background: #fff; }
+
+.entry .cal .mi { font-weight: 400; color: var(--muted, #888); font-size: .85em; margin-right: 8px; }

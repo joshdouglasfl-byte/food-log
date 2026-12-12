@@ -433,10 +433,11 @@ function data_(person, from, to, withRest, T, recent, S) {
   }));
   lap('log');
 
-  const E = S.get(TABS.exercise, recent), ePl = E.header.indexOf('Planned'), eEs = E.header.indexOf('Estimate');
+  const E = S.get(TABS.exercise, recent), ePl = E.header.indexOf('Planned'), eEs = E.header.indexOf('Estimate'), eMi = E.header.indexOf(DIST_COL);
   out.exercise = E.rows.filter(r => r[1] === person && inRange(r)).map(r => ({
     date: ymd_(r[0]), name: r[2], min: num_(r[3]), cal: num_(r[4]), source: r[5], id: r[6] || '',
-    pl: ePl >= 0 ? String(r[ePl] || '') : '', es: eEs >= 0 ? String(r[eEs] || '') : ''
+    pl: ePl >= 0 ? String(r[ePl] || '') : '', es: eEs >= 0 ? String(r[eEs] || '') : '',
+    mi: eMi >= 0 ? num_(r[eMi]) : 0
   }));
   lap('exercise');
   if (!withRest) return out;
@@ -598,10 +599,12 @@ function addExercise_(p) {
   row.push(id);
   const r = s.getLastRow() + 1;
   s.getRange(r, 1, 1, row.length).setValues([safeRow_(row)]); s.getRange(r, 1).setNumberFormat('yyyy-mm-dd');
+  if (e.mi > 0) s.getRange(r, ensureIdCol_(TABS.exercise, DIST_COL)).setValue(Math.round(e.mi * 100) / 100);
   dropIdx_(TABS.exercise);
   ensureDay_(p.person, e.date, p.budget);
   return { ok: true, id };
 }
+const DIST_COL = 'Distance (mi)';
 // ---------- Apple Watch workouts from Health Auto Export ----------
 // Watch workout name -> Food Log activity. Names not listed are kept as the watch names them.
 const HAE_ACTIVITY = {
@@ -625,7 +628,8 @@ function haeWorkouts_(p) {
     const start = haeDate_(w.start), end = haeDate_(w.end);
     const cal = Math.round(haeKcal_(w.activeEnergyBurned) || haeKcal_(w.activeEnergy) || 0);
     const raw = String(w.name || '').trim();
-    const note = `${raw} | ${w.start} | ${w.end} | ${w.duration} | ${cal}`;
+    const mi = haeMiles_(w.distance);
+    const note = `${raw} | ${w.start} | ${w.end} | ${w.duration} | ${cal}` + (mi ? ` | ${mi} mi` : '');
     const skip = why => { skipped++; notes.push(note + ' | ' + why); };
     if (!start || cal <= 0) return skip('no start or calories');
     // Lose It! (and similar apps) write logged exercise into Health as zero-length workouts at 23:59:59: not watch data
@@ -637,12 +641,17 @@ function haeWorkouts_(p) {
     // Josh keeps AW-<stamp>; anyone else gets a -<initial> suffix so two people starting in the same minute don't collide
     const id = 'AW-' + local.stamp + (p.person === 'Josh' ? '' : '-' + p.person.charAt(0));
     const name = HAE_ACTIVITY[raw] || raw || 'Workout';
-    if (findRowById_(TABS.exercise, 'EntryID', id)) return skip('already added');
+    const have = findRowById_(TABS.exercise, 'EntryID', id);
+    if (have) {   // fill distance on watch rows that came in before distance was kept
+      if (mi > 0) { const dc = ensureIdCol_(TABS.exercise, DIST_COL), s = sh_(TABS.exercise);
+        if (!num_(s.getRange(have, dc).getValue())) { s.getRange(have, dc).setValue(mi); return skip('already added (distance filled)'); } }
+      return skip('already added');
+    }
     if (p.person !== 'Josh' && haeLegacyRow_(p.person, 'AW-' + local.stamp)) return skip('already added (old id)');   // added before 2026-11-22 without the suffix
     if (!others) others = haeOtherRows_(p.person);
     const dup = haeMatch_(others, local.date, name, min, cal);
     if (dup) { dup.used = true; return skip('already logged as ' + dup.id); }
-    addExercise_({ person: p.person, entry: { id, date: local.date, name, min, cal, source: 'Apple Watch' } });
+    addExercise_({ person: p.person, entry: { id, date: local.date, name, min, cal, mi, source: 'Apple Watch' } });
     notes.push(note + ' | added');
     added++;
   });
@@ -712,6 +721,13 @@ function haeDate_(s) {
   const m = String(s).match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)\s*([+-]\d{2}):?(\d{2})?$/);
   const d = m ? new Date(`${m[1]}T${m[2].length === 5 ? m[2] + ':00' : m[2]}${m[3]}:${m[4] || '00'}`) : new Date(s);
   return isNaN(d) ? null : d;
+}
+// {qty, units} distance (mi, km, m, yd, ft) -> miles to 2 places; 0 when missing
+function haeMiles_(v) {
+  if (!v || typeof v !== 'object') return 0;
+  const q = Number(v.qty) || 0, u = String(v.units || 'mi').toLowerCase();
+  const f = /^km/.test(u) ? 0.621371 : /^m$|^meter/.test(u) ? 0.000621371 : /^yd|^yard/.test(u) ? 1 / 1760 : /^ft|^feet|^foot/.test(u) ? 1 / 5280 : 1;
+  return Math.round(q * f * 100) / 100;
 }
 // {qty, units} (kcal or kJ), or a list of samples to add up
 function haeKcal_(v) {
