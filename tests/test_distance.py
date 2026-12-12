@@ -17,7 +17,7 @@ with sync_playwright() as pw:
         page.goto('http://127.0.0.1:8765/josh/?k=test'); page.wait_for_selector('nav.tabs'); page.wait_for_timeout(900)
         bike = page.locator('[data-ex]', has_text='Bicycling').locator('.nm small').inner_text()
         walk = page.locator('[data-ex]', has_text='Walking').locator('.nm small').inner_text()
-        check(bike.startswith('46 min 11.8 mi') and 'Apple Watch' in bike, f'{tag}: miles on the min line ({bike!r})')
+        check(bike == '46 min 11.8 mi (Watch)', f'{tag}: miles on the min line ({bike!r})')
         check(not re.search(r'\d mi\b', walk), f'{tag}: no distance, no miles ({walk!r})')
         check(page.locator('[data-ex]', has_text='Bicycling').locator('.cal').inner_text().strip() == '271', f'{tag}: cal cell just calories')
         page.locator('[data-ex]', has_text='Bicycling').scroll_into_view_if_needed()
