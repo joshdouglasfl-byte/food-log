@@ -100,6 +100,9 @@ nav.tabs .plus { width: 58px; height: 58px; border-radius: 50%; background: var(
 .overlay { position: fixed; inset: 0; background: rgba(20,25,22,.45); z-index: 20; display: flex; align-items: flex-end; justify-content: center; }
 .sheet { background: var(--bg); width: 100%; max-width: 720px; max-height: 92vh; max-height: 92%; border-radius: 22px 22px 0 0;
   display: flex; flex-direction: column; padding-bottom: env(safe-area-inset-bottom); }
+/* Fill the strip under the sheet (behind iOS's keyboard bar, below the visual viewport) with the sheet color, so the page doesn't show through */
+.sheet { position: relative; }
+.sheet::after { content: ''; position: absolute; left: 0; right: 0; top: 100%; height: 240px; background: var(--bg); pointer-events: none; }
 .sheet-head { padding: 14px 16px 8px; display: flex; align-items: center; gap: 10px; }
 .sheet-head h3 { flex: 1; margin: 0; font-size: 1.1rem; }
 .sheet-body { overflow-y: auto; padding: 0 16px 16px; -webkit-overflow-scrolling: touch; }

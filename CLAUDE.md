@@ -77,7 +77,8 @@ Done: phases 1-2, plan view (Mifflin-St Jeor x1.2 + manual adjustment + weekly g
 
 ## Add sheet steadiness (2026-11-21)
 - While searching, renderModal swaps only `#addres` (results) when the same add modal/tab/slot is open (the meal chooser row was removed 2026-11-21: the slot comes from the tapped "+ Add food" and the title says "Add to <slot>"), so the `#q` input node, focus and iOS keyboard stay put; the add sheet is `.sheet.tall` (fixed 92% height) so it doesn't resize as results change; the overlay follows `visualViewport` (top/height) so the sheet sits above the keyboard; `html.modal-open` stops the page behind from scrolling.
-- Search input: type=search, enterkeyhint=search, autocorrect/autocapitalize/spellcheck off. iOS's form bar (up/down/✓ above the keyboard) can't be hidden from a web page.
+- Search input: type=search, enterkeyhint=search, autocorrect/autocapitalize/spellcheck off. iOS's form bar (up/down/✓ above the keyboard) can't be hidden from a web page (Josh asked again 2026-12-15; never removed in this app).
+- 2026-12-15: `.sheet::after` paints a 240px strip of the sheet color below every sheet, so the strip behind iOS's floating keyboard bar (below the visual viewport) no longer shows the page.
 
 ## Macro banner (2026-11-21)
 - Today banner: Protein / Carbs / Fat / Fiber chips (`MACROS`, `state.macro`, not persisted). Tapping one shows that macro per entry (`macroCell`, blank = orange "— g") and per meal header; tap again clears. Macro goals (added same evening): Profiles S:V 'Protein goal (g)', 'Carbs goal (g)', 'Fat goal (g)', 'Fiber goal (g)' (blank = none), edited in Plan > Macro goals card via saveSettings. Chips show 'v / goal g' + bar; protein/fiber = minimum (green when met), carbs/fat = limit (red when over).
