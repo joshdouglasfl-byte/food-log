@@ -1,6 +1,15 @@
 {
   "entries": [
     {
+      "date": "2026-12-15",
+      "version": "20261215120403",
+      "items": [
+        "Search tags: as you type in My foods, a drop-down suggests matching restaurants (e.g. \"what\" → Whataburger) and common words from foods you eat",
+        "Tap one to pin it as a chip in the search box, then keep typing to narrow (Whataburger + \"chick\" shows only Whataburger chicken)",
+        "With just a restaurant tag, you see all its foods, most eaten first; tap ✕ on the chip (or backspace in an empty box) to clear it"
+      ]
+    },
+    {
       "date": "2026-12-12",
       "version": "20261212121540",
       "items": [

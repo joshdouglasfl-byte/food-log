@@ -370,3 +370,18 @@ nav.tabs button { min-width: 58px; }
 .mac.on .mac-track { background: rgba(255,255,255,.3); }
 .mac.on .mac-track .mac-goal { background: #fff; }
 
+
+/* Search tags (2026-12-15) */
+.qbox { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.qbox .search { flex: 1; min-width: 0; }
+.qbox.tagged { padding: 6px 8px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); margin-bottom: 8px; }
+.qbox.tagged .search { flex: 1 1 80px; width: 80px; border: 0; padding: 7px 4px; margin: 0; min-width: 80px; background: none; outline: 0; }
+.qtag { display: inline-flex; align-items: center; gap: 6px; padding: 5px 5px 5px 11px; border-radius: 999px; background: var(--green); color: #fff; font-size: .9rem; font-weight: 650; }
+.qtag button { width: 24px; height: 24px; border-radius: 50%; background: rgba(255,255,255,.25); color: #fff; font-size: .7rem; display: grid; place-items: center; }
+.tag-sug { background: var(--card); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 8px 24px rgba(0,0,0,.12); overflow: hidden; margin: -2px 0 10px; }
+.tag-sug-h { padding: 8px 14px 4px; font-size: .72rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+.tag-opt { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 12px 14px; border-top: 1px solid #ece7dc; min-height: 44px; }
+.tag-opt:first-of-type { border-top: 0; }
+.tag-opt.kbrand { background: #eef4f1; }
+.tag-opt .tn { flex: 1; min-width: 0; }
+.tag-opt small { color: var(--muted); }

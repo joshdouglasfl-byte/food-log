@@ -1103,23 +1103,86 @@
 
   // The meal comes from the "+ Add food" button that was tapped, so the sheet just names it
   const addTitle = m => wizOf(m) ? `Add to ${m.slot} · plan` : `Add to ${m.slot || defaultSlot()}${state.date === today() ? '' : ' · ' + dayLabel(state.date)}`;
+  // ---------- Search tags (2026-12-15): tap a suggested brand or common word to pin it as a chip in the search box ----------
+  const tagHit = (g, f) => g.kind === 'brand' ? String(f.brand || '').trim().toLowerCase() === g.v : (f.name || '').toLowerCase().includes(g.v);
+  let fcCache = null;
+  function foodCounts() {   // times each food was eaten in the loaded year
+    const log = state.data.log; if (fcCache && fcCache.log === log && fcCache.n === log.length) return fcCache.map;
+    const map = new Map(), t = today();
+    for (const l of log) if (l.food && l.date <= t && !isPlanned(l)) map.set(l.food, (map.get(l.food) || 0) + 1);
+    fcCache = { log, n: log.length, map }; return map;
+  }
+  const STOP = new Set('with without from that this and the each into your large small medium regular serving servings piece pieces slice slices plain style original cooked fresh whole half sauce side order cups ounce ounces grams'.split(' '));
+  let cwCache = null;
+  function commonWords() {   // words from the names of foods he eats most (eaten rows, loaded year), brand names left out
+    const log = state.data.log; if (cwCache && cwCache.log === log && cwCache.n === log.length) return cwCache.list;
+    const brands = new Set(state.data.foods.map(f => String(f.brand || '').trim().toLowerCase()).filter(Boolean));
+    const brandWords = new Set([...brands].flatMap(b => b.split(/[^a-z]+/)));
+    const cnt = new Map(), t = today();
+    for (const l of log) {
+      if (!l.date || l.date > t || isPlanned(l)) continue;
+      const f = l.food && I().foodById.get(l.food), name = (f ? f.name : l.name) || '';
+      for (const w of new Set(name.toLowerCase().replace(/['’]/g, '').match(/[a-z]{4,}/g) || [])) {
+        if (STOP.has(w) || brandWords.has(w)) continue;
+        cnt.set(w, (cnt.get(w) || 0) + 1);
+      }
+    }
+    const list = [...cnt].filter(([, n]) => n >= 3).sort((a, b) => b[1] - a[1]);
+    cwCache = { log, n: log.length, list }; return list;
+  }
+  function tagSuggest(m) {   // the drop-down under the search box: matching brands, then common words
+    const words = (m.q || '').toLowerCase().split(/\s+/).filter(Boolean), last = words[words.length - 1] || '';
+    if (last.length < 2 || /\s$/.test(m.q || '')) return '';
+    const tags = m.tags || [], have = new Set(tags.map(g => g.kind + '|' + g.v));
+    const per = new Map();
+    for (const f of state.data.foods) { const b = String(f.brand || '').trim(); if (b) { const k = b.toLowerCase(); const o = per.get(k) || { label: b, n: 0 }; o.n++; per.set(k, o); } }
+    const fc = foodCounts(), eatenBy = new Map();
+    for (const f of state.data.foods) { const k = String(f.brand || '').trim().toLowerCase(); if (k) eatenBy.set(k, (eatenBy.get(k) || 0) + (fc.get(f.id) || 0)); }
+    const starts = s => s.startsWith(last) || s.split(/[^a-z0-9]+/).some(w => w.startsWith(last));
+    const brands = [...per].filter(([k]) => starts(k) && !have.has('brand|' + k) && !tags.some(g => g.kind === 'brand'))
+      .sort((a, b) => (eatenBy.get(b[0]) || 0) - (eatenBy.get(a[0]) || 0) || a[1].label.localeCompare(b[1].label)).slice(0, 3)
+      .map(([k, o]) => ({ kind: 'brand', v: k, label: o.label, sub: `Brand · ${o.n} food${o.n === 1 ? '' : 's'}` }));
+    const common = commonWords().filter(([w]) => w.startsWith(last) && !have.has('word|' + w)).slice(0, 3)
+      .map(([w, n]) => ({ kind: 'word', v: w, label: w.charAt(0).toUpperCase() + w.slice(1), sub: 'Common word' }));
+    const opts = brands.concat(common); m._tagOpts = opts;
+    if (!opts.length) return '';
+    const hl = s => { const i = s.toLowerCase().indexOf(last); return i < 0 ? esc(s) : esc(s.slice(0, i)) + '<b>' + esc(s.slice(i, i + last.length)) + '</b>' + esc(s.slice(i + last.length)); };
+    return `<div class="tag-sug"><div class="tag-sug-h">Tap to tag your search</div>${opts.map((o, i) => `<button class="tag-opt k${o.kind}" data-tagpick="${i}"><span class="ti" aria-hidden="true">${o.kind === 'brand' ? '🏷️' : '🔎'}</span><span class="tn">${hl(o.label)}</span><small>${esc(o.sub)}</small></button>`).join('')}</div>`;
+  }
+  function pickTag(m, i) {
+    const o = (m._tagOpts || [])[i]; if (!o) return;
+    m.tags = (m.tags || []).concat({ kind: o.kind, v: o.v, label: o.label });
+    m.q = (m.q || '').replace(/\S+\s*$/, '');   // the word he was typing becomes the tag
+    refocusSearch();
+  }
+  function untag(m, i) { m.tags = (m.tags || []).filter((_, k) => k !== i); refocusSearch(); }
+  function refocusSearch() {
+    const o = $('#overlay'); if (o) o._m = null;   // full redraw: the chips live in the search box
+    renderModal(); const q = $('#q'); if (q) { q.focus(); const n = q.value.length; try { q.setSelectionRange(n, n); } catch (e) {} }
+  }
   function addSheet(m) {
     const seg = `<div class="seg">${[['foods', 'My foods'], ['meals', 'Meals'], ['quick', 'Quick entry']].map(([k, t]) => `<button class="${m.tab === k ? 'on' : ''}" data-tab="${k}">${t}</button>`).join('')}</div>`;
     let list = '';
     if (m.tab === 'foods') {
       const { score, lastQty, lastDate } = suggestions(m.slot, state.date);
+      const tags = m.tags || [];
       const q = (m.q || '').trim().toLowerCase(), toks = q.split(/\s+/).filter(Boolean);
       let foods = state.data.foods;
-      if (toks.length) foods = foods.filter(f => { const n = (f.name + ' ' + (f.brand || '')).toLowerCase(); return toks.every(t => n.includes(t)); });
+      if (toks.length || tags.length) foods = foods.filter(f => { const n = (f.name + ' ' + (f.brand || '')).toLowerCase(); return toks.every(t => n.includes(t)) && tags.every(g => tagHit(g, f)); });
       else foods = foods.filter(f => score.has(f.id));
-      foods = foods.map(f => [f, score.get(f.id) || 0]).sort((a, b) => b[1] - a[1] || a[0].name.localeCompare(b[0].name)).slice(0, 60);
-      list = `<div class="qty-row"><input id="q" class="search" type="search" enterkeyhint="search" placeholder="Search your foods" value="${esc(m.q || '')}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"><button class="btn ghost" style="margin-bottom:8px" data-m="scan">📷 Scan</button></div><div id="addres">
-        ${!toks.length ? `<div class="sub" style="text-align:left;margin:4px 0">Suggested for ${esc(m.slot)} · ${isWeekend(state.date) ? 'weekend' : 'weekday'}</div>` : foods.length ? `<div class="mine-head">⭐ Your foods</div>` : ''}
+      // with only tags, most eaten first; otherwise the smart score as before
+      const eaten = tags.length && !toks.length ? foodCounts() : null;
+      foods = foods.map(f => [f, eaten ? (eaten.get(f.id) || 0) : (score.get(f.id) || 0)]).sort((a, b) => b[1] - a[1] || a[0].name.localeCompare(b[0].name)).slice(0, 60);
+      const chips = tags.map((g, i) => `<span class="qtag">${esc(g.label)}<button aria-label="Remove ${esc(g.label)}" data-untag="${i}">✕</button></span>`).join('');
+      const tagNote = tags.length ? `<div class="sub" style="text-align:left;margin:2px 0 4px">${toks.length ? `Showing ${esc(tags.map(g => g.label).join(' + '))} foods matching “${esc(m.q.trim())}”` : `All ${esc(tags.map(g => g.label).join(' + '))} foods, most eaten first · tap ✕ to clear`}</div>` : '';
+      list = `<div class="qty-row"><div class="qbox${tags.length ? ' tagged' : ''}">${chips}<input id="q" class="search" type="search" enterkeyhint="search" placeholder="${tags.length ? 'Type to narrow' : 'Search your foods'}" value="${esc(m.q || '')}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></div><button class="btn ghost" style="margin-bottom:8px" data-m="scan">📷 Scan</button></div><div id="addres">
+        ${tagSuggest(m)}${tagNote}
+        ${!toks.length && !tags.length ? `<div class="sub" style="text-align:left;margin:4px 0">Suggested for ${esc(m.slot)} · ${isWeekend(state.date) ? 'weekend' : 'weekday'}</div>` : foods.length ? `<div class="mine-head">⭐ Your foods</div>` : ''}
         ${foods.map(([f]) => { const d = defaultAmount(f, lastQty.get(f.id)), ld = lastDate.get(f.id);
           const cal = nutrFor(f, d.qty, d.unit).cal;
           return `<button class="pick" data-food="${esc(f.id)}"><div class="nm"><div>${esc(f.name)}${f.est ? '<span class="est">EST</span>' : ''}</div>
           <small>${f.brand ? `<span class="brand">${esc(f.brand)}</span>` : ''}${+Number(d.qty).toFixed(2)} ${esc(d.unit)}${ld ? ` · last ${esc(shortDay(ld))}` : ''}</small></div><div class="cal">${fmt(cal)}</div></button>`; }).join('')}
-        ${usdaBlock(m, q, foods.length)}</div>`;
+        ${usdaBlock(m, toks.length ? [...tags.map(g => g.label.toLowerCase()), q].join(' ') : '', foods.length)}</div>`;
     } else if (m.tab === 'meals') {
       const q = (m.q || '').trim().toLowerCase(), toks = q.split(/\s+/).filter(Boolean);
       const hit = (name, items) => { const t = mealText(name, items); return toks.every(k => t.includes(k)); };
@@ -1859,6 +1922,9 @@
     const xi = $('#xtra'); if (xi) xi.onchange = () => { if (Number(xi.value) > 0) { m.extra = Number(xi.value); renderModal(); } };
     document.querySelectorAll('[data-mslot]').forEach(b => b.onclick = () => { m.slot = b.dataset.mslot; renderModal(); });
     document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { m.tab = b.dataset.tab; renderModal(); });
+    document.querySelectorAll('[data-tagpick]').forEach(b => { b.onmousedown = e => e.preventDefault(); b.onclick = () => pickTag(m, Number(b.dataset.tagpick)); });
+    document.querySelectorAll('[data-untag]').forEach(b => { b.onmousedown = e => e.preventDefault(); b.onclick = () => untag(m, Number(b.dataset.untag)); });
+    const q0 = $('#q'); if (q0 && m.type === 'add' && m.tab === 'foods') q0.onkeydown = e => { if (e.key === 'Backspace' && !q0.value && (m.tags || []).length) { e.preventDefault(); untag(m, m.tags.length - 1); } };
     const q = $('#q'); if (q) q.oninput = () => { m.q = q.value; /* one search term shared by My foods and Meals */ clearTimeout(searchT); searchT = setTimeout(() => { if (state.modal === m) renderModal(); }, 250); };
     const qn = $('#qname'); if (qn) qn.oninput = () => { m.qname = qn.value; };
     const xq = $('#xq'); if (xq) xq.oninput = () => { m.q = xq.value; clearTimeout(searchT); searchT = setTimeout(() => { if (state.modal !== m) return; renderModal(); const n = $('#xq'); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }, 200); };
