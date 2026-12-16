@@ -2,12 +2,13 @@
   "entries": [
     {
       "date": "2026-12-15",
-      "version": "20261215121631",
+      "version": "20261215191827",
       "items": [
         "Search tags: as you type in My foods, a drop-down suggests matching restaurants (e.g. \"what\" → Whataburger) and common words from foods you eat",
         "Tap one to pin it as a chip in the search box, then keep typing to narrow (Whataburger + \"chick\" shows only Whataburger chicken)",
         "With just a restaurant tag, you see all its foods, most eaten first; tap ✕ on the chip (or backspace in an empty box) to clear it",
-        "Fixed: with the keyboard up, the page behind no longer shows through in the gap above the keyboard"
+        "Fixed: with the keyboard up, the page behind no longer shows through in the gap above the keyboard",
+        "Fixed: tapping Amount (or any box low in a food's details) now scrolls it up above the keyboard, so you can see what you're typing"
       ]
     },
     {

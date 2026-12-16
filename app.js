@@ -1075,8 +1075,20 @@
   function fitOverlay() {
     const o = $('#overlay'), vv = window.visualViewport; if (!o || !vv) return;
     o.style.top = vv.offsetTop + 'px'; o.style.height = vv.height + 'px'; o.style.bottom = 'auto';
+    requestAnimationFrame(revealFocused);
+  }
+  // iOS scrolls the page (not the sheet's own scroller) to the focused field, and the sheet shrinks after that,
+  // so a field near the bottom (e.g. Amount) ends up behind the keyboard bar. Scroll it into the sheet's visible part.
+  function revealFocused() {
+    const a = document.activeElement, o = $('#overlay');
+    if (!o || !a || !o.contains(a) || !a.matches('input, textarea, select')) return;
+    const body = a.closest('.sheet-body'); if (!body) return;
+    const br = body.getBoundingClientRect(), ar = a.getBoundingClientRect(), pad = 40;
+    if (ar.bottom > br.bottom - pad) body.scrollTop += Math.min(ar.bottom - br.bottom + pad, ar.top - br.top - pad);
+    else if (ar.top < br.top + 8) body.scrollTop -= br.top + 8 - ar.top;
   }
   if (window.visualViewport) { visualViewport.addEventListener('resize', fitOverlay); visualViewport.addEventListener('scroll', fitOverlay); }
+  document.addEventListener('focusin', () => { setTimeout(revealFocused, 60); setTimeout(revealFocused, 400); });
   function renderModal() {
     let o = $('#overlay');
     if (!o) { o = document.createElement('div'); o.id = 'overlay'; o.className = 'overlay'; document.body.appendChild(o);
