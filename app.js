@@ -8,6 +8,7 @@
   const $ = s => document.querySelector(s);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const r0 = n => Math.round(Number(n) || 0);
+  const r1 = n => Math.round((Number(n) || 0) * 10) / 10;
   const fmt = n => r0(n).toLocaleString();
 
   // ---------- dates ----------
@@ -211,7 +212,7 @@
         if (!state.queue.length) save('lastSync', new Date().toISOString());
         state.error = state.queue.length ? state.error : '';
         renderSync();
-        if (manual) toast('Synced ✓');
+        if (manual) { toast('Synced ✓'); if (apiVer >= 2) loadServings(); }   // servings aren't part of the change check
         return;
       }
       const stale = state.data && readStale(gen);
@@ -250,6 +251,7 @@
       if (!state.modal) bgRender(); else renderSync();
       if (manual) toast(state.queue.length ? `Synced, ${state.queue.length} change${state.queue.length === 1 ? '' : 's'} still waiting` : 'Synced ✓');
       if (apiVer >= 2) {
+        loadServings();   // serving edits (here, on another device or in the sheet) show on the next sync
         if (!winStart) save('histDay', today());   // a bootstrap reply already held the whole year
         else if (load('histDay', '') !== today()) loadHistory(winStart);
       }
@@ -390,7 +392,8 @@
     } catch (e) {}
   }
   function applyServings(all) {
-    const rows = all.filter(r => r.FoodID && Number(r.Grams) > 0).map(r => ({ food: r.FoodID, unit: String(r.Unit || 'Serving'), grams: Number(r.Grams), id: r.EntryID }));
+    // every row is kept in sheet order: a later row for the same food + unit replaces an earlier one, and Grams 0 removes it (see servingsFor)
+    const rows = all.filter(r => r.FoodID).map(r => ({ food: r.FoodID, unit: String(r.Unit || 'Serving'), grams: Number(r.Grams) || 0, id: r.EntryID, name: String(r.Name || '').trim() }));
     // keep servings added on this device that the sheet doesn't have yet (still queued, or the read raced the save);
     // otherwise a just-scanned food loses its Serving unit and 2 servings gets logged as 2 grams
     const have = new Set(rows.map(r => r.id)), queued = new Set(state.queue.flatMap(q => (q.body.rows || []).map(r => r.EntryID)));
@@ -778,7 +781,10 @@
   const macroCell = l => !state.macro ? '' : l[state.macro] == null
     ? '<small class="mac-val miss">— g</small>' : `<small class="mac-val">${r0(l[state.macro])} g</small>`;
   const entryKey = l => l.id || `${l.date}|${l.meal}|${l.name}|${l.qty}`;
-  const qtyText = l => `${+Number(l.qty || 0).toFixed(2)} ${l.unit || ''}`.trim();
+  const qtyText = l => {
+    const q = +Number(l.qty || 0).toFixed(2), f = l.food && state.data && I().foodById.get(l.food), sv = f && String(l.unit || '').toLowerCase() === 'serving' && servingOf(f, 'Serving');
+    return `${q} ${sv && sv.name ? svName(sv, q) : l.unit || ''}`.trim();
+  };
 
   const weekStart = s => { const d = parse(s); const off = (d.getDay() + 6) % 7; d.setDate(d.getDate() - off); return ymd(d); };
   // Average daily food over the last 28 logged days before today (for unplanned days in the projection)
@@ -1268,8 +1274,12 @@
   const canonUnit = u => UNIT_ALIAS[String(u || '').toLowerCase().trim()] || u;
   function familyOf(u) { const c = canonUnit(u); for (const [k, m] of Object.entries(FAMILIES)) if (m[c]) return { name: k, map: m, unit: c }; return null; }
   // amount in `unit` expressed in the food's own unit (null if they can't convert)
-  const servingsFor = f => { const seen = new Set();
-    return (state.data.servings || []).filter(x => x.food === f.id && !seen.has(x.unit.toLowerCase()) && seen.add(x.unit.toLowerCase())); };
+  // newest row per unit wins (edits are new rows); a 0 g newest row means the serving was removed
+  const servingsFor = f => { if (!f) return []; const last = new Map();
+    (state.data.servings || []).forEach(x => { if (x.food === f.id) { const k = x.unit.toLowerCase(); last.delete(k); last.set(k, x); } });
+    return [...last.values()].filter(x => x.grams > 0); };
+  // what a serving is called on screen: its name (Cookie) or its unit (Serving); plural for counts other than 1
+  const svName = (sv, n) => { const b = (sv && sv.name) || (sv ? sv.unit : 'Serving'); return n == null || Math.abs(n - 1) < 1e-9 || /s$/i.test(b) ? b : b + 's'; };
   const servingOf = (f, unit) => servingsFor(f).find(x => x.unit.toLowerCase() === String(unit || '').toLowerCase().replace(/ \(.*\)$/, ''));
   // Starting amount for a food: restaurant foods with a known serving open at 1 serving; otherwise last amount used, else a saved serving, else its base unit.
   function defaultAmount(f, lq) {
@@ -1308,19 +1318,43 @@
   function svq(f) {
     const sv = servingsFor(f).find(x => x.unit.toLowerCase() !== String(f.unit).toLowerCase());
     if (!sv) return '';
-    return `<div class="svq"><span>${esc(sv.unit)}s:</span>${[1, 2, 3, 4].map(n => `<button class="btn ghost" data-svq="${n}" data-svu="${esc(sv.unit)}">${n}</button>`).join('')}</div>`;
+    return `<div class="svq"><span>${esc(svName(sv, 2))}:</span>${[1, 2, 3, 4].map(n => `<button class="btn ghost" data-svq="${n}" data-svu="${esc(sv.unit)}">${n}</button>`).join('')}</div>`;
   }
   function amountControls(f, qty, unit, idQ, idU) {
     const opts = unitOptions(f), cur = servingOf(f, unit) ? servingOf(f, unit).unit : canonUnit(unit || f.unit);
-    const label = u => { const sv = servingOf(f, u); return sv && u.toLowerCase() !== String(f.unit).toLowerCase() ? `${u} (${sv.grams} g)` : u; };
+    const label = u => { const sv = servingOf(f, u); return sv && u.toLowerCase() !== String(f.unit).toLowerCase() ? `${svName(sv)} (${r1(sv.grams)} g)` : u; };
     const sel = opts.length > 1 ? `<select id="${idU}" class="unit-sel">${opts.map(u => `<option value="${esc(u)}" ${u === cur ? 'selected' : ''}>${esc(label(u))}</option>`).join('')}</select>` : `<span class="unit-fixed">${esc(f.unit)}</span>`;
     const curFam = familyOf(cur);
     const fr = curFam ? '' : `<div class="fracs">${FRACTIONS.map(([t, v]) => `<button class="btn ghost" data-frac="${v}">${t}</button>`).join('')}</div>`;
-    const saveSv = familyOf(f.unit)?.name === 'weight' && !servingsFor(f).length
-      ? `<div class="save-sv"><input id="svg" type="number" inputmode="decimal" placeholder="Serving size in grams"><button class="btn ghost" data-m="savesv">Save serving</button></div>` : '';
+    const saveSv = idQ === 'fqty' ? servingRow(f) : '';
     return `<div class="field"><label>Amount</label><div class="stepper"><button class="btn ghost" data-step="-1">−</button><input id="${idQ}" type="number" inputmode="decimal" step="any" value="${esc(+Number(qty).toFixed(2))}"><button class="btn ghost" data-step="1">+</button></div>
       <div class="unit-row">${sel}</div>${svq(f)}${fr}${saveSv}</div>`;
   }
+
+  // Serving size, kept apart from Amount: a line with ✎ when the food has one, a "Set a serving size" link when it could have one,
+  // and while editing a labelled box with name, grams, a live preview, a check on tiny sizes and Remove
+  function servingRow(f) {
+    const m = state.modal || {}, sv = servingOf(f, 'Serving'), canAdd = familyOf(f.unit)?.name === 'weight';
+    if (!m.svEdit) {
+      if (sv) return `<div class="sv-line"><span>1 ${esc(svName(sv).toLowerCase())} = ${r1(sv.grams)} g</span><button class="btn ghost" data-m="svedit">✎ Edit serving</button></div>`;
+      return canAdd ? `<button class="sv-add" data-m="svedit">＋ Set a serving size <small>(e.g. 1 cookie = 24 g)</small></button>` : '';
+    }
+    const e = m.svEdit;
+    return `<div class="sv-edit"><div class="sv-title">${sv ? 'Change' : 'Set'} the size of 1 serving</div>
+      <div class="sv-grid"><label>Name <small>(optional)</small><input id="svname" value="${esc(e.name)}" placeholder="Serving" autocomplete="off" autocapitalize="words" enterkeyhint="next"></label>
+      <label>Grams in 1 serving<input id="svg" type="number" inputmode="decimal" step="any" value="${esc(e.grams)}" placeholder="e.g. 24"></label></div>
+      <div class="sv-prev" id="svprev">${svPreview(f, e.name, e.grams)}</div>
+      ${e.warn ? `<div class="sv-warn" id="svwarn">${esc(e.warn)}</div>` : ''}
+      <div class="sv-btns"><button class="btn" data-m="savesv">${e.warn ? 'Yes, save it' : 'Save serving'}</button><button class="btn ghost" data-m="svcancel">Cancel</button>
+      ${sv ? '<button class="danger" data-m="svremove">Remove serving</button>' : ''}</div></div>`;
+  }
+  function svPreview(f, name, grams) {
+    const g = Number(grams); if (!(g > 0)) return 'Enter the grams in one serving';
+    const cal = nutrFor(f, g, 'Gram').cal;
+    return `1 ${esc((String(name || '').trim() || 'serving').toLowerCase())} = ${r1(g)} g · ${fmt(cal)} cal`;
+  }
+  // a serving this small is almost always a count typed in the wrong box
+  const svWarnText = g => g < 5 ? `${r1(g)} g is about a pinch. If you meant ${r1(g)} serving${g === 1 ? '' : 's'}, enter the grams in one serving instead.` : '';
 
   // ---------- unit insight ----------
   const WEIGHT_G = { gram: 1, grams: 1, g: 1, ounce: 28.35, ounces: 28.35, oz: 28.35, pound: 453.6, pounds: 453.6, lb: 453.6, kilogram: 1000, kg: 1000 };
@@ -1995,6 +2029,11 @@
       q.addEventListener('input', () => { if (q.dataset.fromG) { delete q.dataset.fromG; return; } g.value = r0((Number(q.value) || 0) * gpu); });
     };
     syncG('fgram', 'fqty'); syncG('egram', 'eqty');
+    const svIn = () => { const p = $('#svprev'), f = I().foodById.get(m.food); if (!p || !f || !m.svEdit) return;
+      m.svEdit.name = $('#svname').value; const g = $('#svg').value;
+      if (Number(g) !== Number(m.svEdit.grams) && m.svEdit.warn) { m.svEdit.warn = ''; const w = $('#svwarn'); if (w) w.remove(); const b = document.querySelector('[data-m="savesv"]'); if (b) b.textContent = 'Save serving'; }
+      m.svEdit.grams = g; p.innerHTML = svPreview(f, m.svEdit.name, g); };
+    ['#svname', '#svg'].forEach(id => { const el = $(id); if (el) el.oninput = svIn; });
     const mt = n => `Protein ${r0(n.pro || 0)} g · Fiber ${r0(n.fib || 0)} g · Carbs ${r0(n.carb || 0)} g · Fat ${r0(n.fat || 0)} g`;
     const fq = $('#fqty'); if (fq) fq.oninput = () => {
       m.qty = fq.value; const f = I().foodById.get(m.food), u = $('#funit') ? $('#funit').value : f.unit, n = nutrFor(f, fq.value, u);
@@ -2131,13 +2170,30 @@
     }
     if (a === 'scan') { state.modal = { type: 'scan', back: m }; renderModal(); return startScan(); }
     if (a === 'bcgo') return lookupBarcode($('#bcin').value);
-    if (a === 'savesv') {
-      const g = Number($('#svg').value); if (!(g > 0)) return toast('Enter grams for one serving');
-      const f = I().foodById.get(m.food || m.entry?.food), sv = { food: f.id, unit: 'Serving', grams: g, id: uid('S') };
-      if (servingsFor(f).some(x => x.unit === 'Serving')) { renderModal(); return toast('This food already has a serving'); }
-      sv.local = Date.now(); (state.data.servings = state.data.servings || []).push(sv); persist();
-      enqueue('append', { tab: 'Servings', headers: ['FoodID', 'Unit', 'Grams', 'Note', 'EntryID'], rows: [{ FoodID: f.id, Unit: 'Serving', Grams: g, Note: 'Set in app', EntryID: sv.id }] });
-      renderModal(); return toast(`Serving saved: ${g} g`);
+    if (a === 'svedit') {
+      const f = I().foodById.get(m.food), sv = servingOf(f, 'Serving');
+      m.svEdit = { name: sv ? sv.name || '' : '', grams: sv ? r1(sv.grams) : '', warn: '' }; renderModal();
+      const g = $('#svg'); if (g) g.focus(); return;
+    }
+    if (a === 'svcancel') { delete m.svEdit; return renderModal(); }
+    if (a === 'savesv' || a === 'svremove') {
+      const f = I().foodById.get(m.food), old = servingOf(f, 'Serving');
+      const g = a === 'svremove' ? 0 : Number($('#svg').value), name = a === 'svremove' ? '' : ($('#svname').value || '').trim().replace(/\s+/g, ' ').slice(0, 30);
+      if (a === 'savesv') {
+        if (!(g > 0)) return toast('Enter the grams in one serving');
+        const w = svWarnText(g);
+        if (w && !(m.svEdit.warn && Number(m.svEdit.grams) === g)) { m.svEdit = { name, grams: g, warn: w }; return renderModal(); }
+      }
+      // keep the same amount of food on screen when the serving it's counted in changes
+      const onSv = String(m.unit || '').toLowerCase() === 'serving', base = onSv && old ? toFoodUnits(f, m.qty, 'Serving') : null;
+      const sv = { food: f.id, unit: 'Serving', grams: g, name, id: uid('S'), local: Date.now() };
+      (state.data.servings = state.data.servings || []).push(sv); persist();
+      enqueue('append', { tab: 'Servings', headers: ['FoodID', 'Unit', 'Grams', 'Note', 'EntryID', 'Name'],
+        rows: [{ FoodID: f.id, Unit: 'Serving', Grams: g, Note: a === 'svremove' ? 'Removed in app' : old ? 'Edited in app' : 'Set in app', EntryID: sv.id, Name: name }] });
+      if (a === 'svremove' && onSv) { m.unit = canonUnit(f.unit); m.qty = r1(base || 0); }
+      else if (a === 'savesv' && !old) { m.unit = 'Serving'; m.qty = 1; }
+      delete m.svEdit; renderModal();
+      return toast(a === 'svremove' ? 'Serving removed' : `Saved: 1 ${(name || 'serving').toLowerCase()} = ${r1(g)} g`);
     }
     if (a === 'schedsave') { const H = (m.high || []).length; return H > 0 && H < 7 ? saveSchedule(m.high, m.extra ?? 150) : saveSchedule([], 0); }
     if (a === 'coachreply') { state.modal = { type: 'tell', to: 'Dietitian' }; return renderModal(); }

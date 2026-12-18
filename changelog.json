@@ -1,6 +1,17 @@
 {
   "entries": [
     {
+      "date": "2026-12-18",
+      "version": "20261218154136",
+      "items": [
+        "Serving sizes now sit in their own row under the amount: \"＋ Set a serving size\" opens a labelled box with a live preview (1 cookie = 24 g · 101 cal)",
+        "Edit or remove a saved serving with ✎ Edit serving; no more being stuck with a typo",
+        "A serving under 5 g asks you to confirm, since that's usually a count typed in the wrong box",
+        "Name a serving (Cookie, Slice, Bar): the picker, quick buttons and your log say \"2 Cookies\"",
+        "Serving changes made on another device or by your dietitian show up on the next sync instead of the next day"
+      ]
+    },
+    {
       "date": "2026-12-15",
       "version": "20261215191827",
       "items": [

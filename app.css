@@ -204,8 +204,21 @@ b.ok { color: var(--green); } b.bad { color: var(--over); }
 .ate-btn { width: 36px; height: 36px; border-radius: 50%; background: none; border: 2px solid #c4beb2; color: #b3ada1; font-weight: 800; font-size: 1rem; flex: none; display: grid; place-items: center; }
 .ate-btn.on { background: var(--green-2); border-color: var(--green-2); color: #fff; }
 .entry.planned .ate-btn { opacity: 1; }
-.save-sv { display: flex; gap: 8px; margin-top: 8px; }
-.save-sv input { flex: 1; min-width: 0; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); font-size: 1rem; }
+.sv-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); color: var(--muted); font-size: .9rem; }
+.sv-line .btn { padding: 8px 12px; min-height: 40px; }
+.sv-add { display: block; width: 100%; margin-top: 12px; padding: 10px 0 2px; border: 0; border-top: 1px dashed var(--line); background: none; color: var(--accent, inherit); font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+.sv-add small { color: var(--muted); font-weight: 400; }
+.sv-edit { margin-top: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); }
+.sv-title { font-weight: 700; margin-bottom: 8px; }
+.sv-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.sv-grid label { display: flex; flex-direction: column; gap: 4px; font-size: .8rem; font-weight: 600; color: var(--muted); }
+.sv-grid small { font-weight: 400; }
+.sv-grid input { width: 100%; min-width: 0; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg, transparent); color: inherit; font-size: 1rem; }
+.sv-prev { margin: 10px 0 4px; font-weight: 700; }
+.sv-warn { margin: 6px 0; padding: 8px 10px; border-radius: 10px; background: #fff3cd; color: #6b4e00; font-size: .9rem; }
+.sv-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; align-items: center; }
+.sv-btns .btn { flex: 1; min-height: 44px; }
+.sv-btns .danger { flex-basis: 100%; }
 .dow { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
 .dow button { padding: 12px 0; border-radius: 10px; border: 1.5px solid var(--green); color: var(--green); font-weight: 650; background: var(--card); }
 .dow button.on { background: var(--green); color: #fff; }
